@@ -1,0 +1,144 @@
+# Contributing Roadmap and Maintainer Playbook {#sec-contributor-maintainer-playbook}
+
+::: {.chapter-meta}
+**Level:** All Levels (Beginner to Expert) | **Perspectives:** User / Contributor / Maintainer | **Scope:** Progression ladder across OSGeo/PROJ, libgeos/geos, and OSGeo/gdal, diagnostic bug reports, PR review craft, AI contribution policies, and maintainer sustainability
+:::
+
+Every line of `OSGeo/PROJ`, `libgeos/geos`, and `OSGeo/gdal` exists because users turned real-world bugs into minimal test cases, contributors read the surrounding architecture before opening pull requests, and maintainers stewarded decades of ABI stability and community trust. This chapter lays out a concrete, shared playbook across all three projects -- from filing your first diagnostic issue to governing releases and preventing maintainer burnout.
+
+## The Contributor Progression Ladder Across PROJ, GEOS, and GDAL [Beginner to Expert]
+
+Although PROJ, GEOS, and GDAL share OSGeo heritage (`@sec-proj-maintainer`, `@sec-geos-maintainer`, `@sec-gdal-maintainer`), each repository encodes distinct technical norms and governance documents:
+
+| Dimension | `OSGeo/PROJ` | `libgeos/geos` | `OSGeo/gdal` |
+|---|---|---|---|
+| **License** | MIT/X (`COPYING`) | LGPL-2.1-or-later (`COPYING`) | MIT/X (`LICENSE.TXT`) |
+| **Core Contributor Guide** | `CONTRIBUTING.md`, `docs/source/community/contributing.rst`, `code_contributions.rst` | `DEVELOPER-NOTES.md`, `web/content/usage/tools.md` | `CONTRIBUTING.md`, `doc/source/development/dev_practices.rst` |
+| **Governance & RFCs** | `docs/source/community/rfc/rfc-1.rst` (PSC) | `web/content/project/psc.md`, `rfcs/rfc01.md`, `rfc02.md`, `rfc11.md` | `GOVERNANCE.md` (`rfc1_pmc.html`), `COMMITTERS`, `HOWTO-RELEASE` |
+| **AI Tool Policy** | `docs/source/community/ai_tool_policy.rst` | Evaluated per maintainer review & JTS parity standards | `doc/source/community/ai_tool_policy.rst` (RFC 111) |
+| **Key Technical Constraint** | Geodetic accuracy, ISO 19111 `proj.db` integrity, MIT IP hygiene | JTS class/method parity (`DEVELOPER-NOTES.md`), C API (`geos_c.h`) ABI stability | Driver backward compatibility, OSS-Fuzz safety, C/C++ ABI & CLI parity |
+
+Across all three projects, contributors typically advance through four concrete stages:
+
+1. **Stage 1 -- Engaged User (`[Beginner]`)**:
+   - Answer questions on mailing lists (`proj`, `gdal-dev`), GitHub Discussions, or GIS StackExchange.
+   - Isolate cross-stack bugs using standalone CLI tools (`projinfo`, `cct`, `geosop`, `gdalinfo`, `ogrinfo`) before filing issues.
+   - Audit and fix typos, broken examples, or unclear option descriptions in Sphinx/Hugo documentation (`PROJ/docs/`, `geos/web/`, `gdal/doc/`).
+2. **Stage 2 -- First-Time Contributor (`[Intermediate]`)**:
+   - *PROJ*: Document an undocumented map projection using `docs/source/operations/projections/merc.rst` as a template (explicitly recommended in `PROJ/CONTRIBUTING.md`), or add numerical test vectors in `test/`.
+   - *GEOS*: Add WKT/XML regression tests, `geosop` micro-benchmarks, or small `std::unique_ptr` / `std::deque` cleanups aligned with `DEVELOPER-NOTES.md` and `locationtech/jts`.
+   - *GDAL*: Add `pytest` cases under `autotest/`, fix edge-case error handling (`CPLError`), or resolve compiler warnings / `pre-commit` formatting checks.
+3. **Stage 3 -- Regular Contributor (`[Advanced]`)**:
+   - Port full JTS algorithms to GEOS (or backport GEOS optimizations to JTS per `DEVELOPER-NOTES.md`), implement new PROJ operations or datum grids, or modernize GDAL drivers and `gdal` CLI subcommands (`@sec-gdal-contributor`).
+   - Run AddressSanitizer/UBSan (`-fsanitize=address,undefined`) and OSS-Fuzz corpus checks locally on parser changes (`@sec-autotest2`).
+   - Triage incoming issues from newer users and perform initial code reviews on peer PRs.
+4. **Stage 4 -- Committer & PSC Maintainer (`[Expert]`)**:
+   - Vet IP provenance and license headers (never stripping existing copyrights, per `PROJ/CONTRIBUTING.md` and GDAL's `COMMITTERS` guidelines).
+   - Author and vote on RFCs, cut release candidates (`HOWTO-RELEASE` / `HOWTO-RELEASE.md`), manage security disclosures (`SECURITY.md`), and steward long-term API/ABI deprecations (such as GEOS RFC 11 EOL schedules).
+
+## High-Leverage Bug Reporting and Triage [Beginner to Intermediate]
+
+A large fraction of geospatial bug reports are filed against the wrong repository: a QGIS rendering glitch is filed against GDAL, a `GeoParquet` Arrow schema bug is filed against Shapely, or a `proj.db` packaging mismatch is filed against PROJ. As `PROJ/CONTRIBUTING.md` emphasizes: *"If you can reproduce the problem only by using tools from PROJ it is definitely a problem with PROJ."*
+
+Before opening an issue, run the three-layer CLI isolation protocol:
+
+```bash
+# 1. Isolate PROJ (version, data path, candidate operation)
+projinfo --version
+echo "PROJ_DATA=$PROJ_DATA"
+PROJ_DEBUG=3 projinfo -s EPSG:4326 -t EPSG:3857 -o PROJ
+
+# 2. Isolate GEOS (version, exact WKT predicate/overlay via geosop)
+geos-config --version
+geosop -a a.wkt -b b.wkt intersection -f wkt
+
+# 3. Isolate GDAL (driver, runtime metadata, VSI/PROJ traces)
+gdalinfo --version
+CPL_DEBUG=ON PROJ_DEBUG=2 gdalinfo --stats input.tif
+```
+
+### Minimal Reproducible Example (MRE) Checklist
+
+Every high-leverage bug report contains five elements:
+
+1. **Exact provenance**: Library versions (`gdalinfo --version`, `projinfo`, `geos-config --version`) and packaging channel (`conda-forge`, `apt`, `Homebrew`, Docker tag, or PyPI wheel).
+2. **Self-contained synthetic input**: Replace 4 GB private imagery with a 4x4 synthetic raster (`gdal raster create --size 4,4 ...`) or a 2-line WKT string (`POLYGON((...))`) that triggers the exact same code path.
+3. **Single minimal command or C/Python snippet**: Remove unrelated wrappers (`GeoPandas`, `QGIS`, `xarray`) once the bug reproduces in `gdalwarp`, `ogr2ogr`, `projinfo`, or `geosop`.
+4. **Expected vs. observed output**: Include full `CPL_DEBUG=ON` / `PROJ_DEBUG=3` logs and, for crashes, a `gdb`/`lldb` backtrace (`@sec-stack-integration`).
+5. **No multi-part speculation**: Keep one distinct defect per issue so maintainers can bisect (`git bisect`) and close cleanly with a regression test.
+
+## Communication Channels, Code Sprints, and Constructive PR Review [Intermediate to Advanced]
+
+Choosing the right venue respects maintainer bandwidth:
+
+- **Usage questions ("How do I...?")**: Use the mailing lists (`proj` at `lists.osgeo.org/mailman/listinfo/proj`, `gdal-dev` at `lists.osgeo.org/mailman/listinfo/gdal-dev`), OSGeo Discourse (`discourse.osgeo.org`), or real-time chat (`#gdal` on Libera.Chat, `gitter.im/OSGeo/proj.4`). **Do not** open GitHub Issues for usage help (`PROJ/docs/source/community/channels.rst`).
+- **Actionable bugs and feature proposals**: Open GitHub Issues on `OSGeo/PROJ`, `libgeos/geos`, or `OSGeo/gdal` after isolating the MRE. Major architectural shifts require an RFC reviewed on the developer list and voted on by the PSC.
+- **High-bandwidth collaboration**: Annual **FOSS4G**, **FOSS4G-Europe**, and **FOSS4G-NA** code sprints let contributors pair directly with PSC maintainers on hard cross-stack refactors (such as CMake unification, Arrow integration, or curved geometry support).
+
+### Reviewing Pull Requests Constructively
+
+Effective reviews protect system invariants without discouraging new contributors:
+
+1. **Check architecture and invariants first**: Does a GEOS PR preserve `locationtech/jts` naming and C API ABI? Does a GDAL PR preserve existing driver defaults or document breaking behavior in `NEWS.md` and `MIGRATION_GUIDE.TXT`? Does a PROJ PR include ISO 19111 database migration scripts and round-trip accuracy bounds?
+2. **Verify tests and sanitizers before style nitpicks**: Ask *"What input would falsify this change?"* Check edge cases (empty geometries, `NaN`/`Inf`, antimeridian crossings, `NoData` masks, 0-row layers). Let `.clang-format`, `.flake8`, and `.pre-commit-config.yaml` enforce formatting automatically.
+3. **Explain the *why***: Link directly to upstream design rules (`DEVELOPER-NOTES.md`, `dev_practices.rst`, RFCs) so the contributor learns the mental model for future PRs.
+
+## AI-Assisted Contribution Hygiene and Anti-Extractive Practices [Intermediate to Expert]
+
+Large language models have inverted the economics of open-source maintenance: generating plausible-looking C++ or documentation is now nearly free, while **maintainer attention to design, review, integrate, and support code remains strictly scarce**. Both **OSGeo/PROJ** (`docs/source/community/ai_tool_policy.rst`) and **OSGeo/gdal** (`CONTRIBUTING.md` and RFC 111 `doc/source/community/ai_tool_policy.rst`) adopted explicit policies in 2026:
+
+1. **Human in the loop & full accountability**: Contributors are the sole authors of their PRs, issues, RFCs, and comments. You must understand every line you submit and answer architectural questions during review without delegating reviewer feedback back to an LLM.
+2. **Autonomous agents and vibe-coding are banned**: GDAL `CONTRIBUTING.md` explicitly states: *"This project does not accept vibe-coded contributions... Autonomous agents are banned from contributing to GDAL."* PROJ similarly bans autonomous bots (such as `@claude` acting without human review) and automated review comments posted without human curation.
+3. **Mandatory transparency**: Disclose substantial tool usage via the PR template checkbox, ticket label, or a commit trailer such as `Assisted-by: <tool name>`.
+4. **Avoid extractive contributions**: PROJ's `ai_tool_policy.rst` quotes Nadia Eghbal's *Working in Public*: an **extractive contribution** is one whose marginal cost of review exceeds its marginal benefit to the project. Verbose LLM-generated PR descriptions, sprawling unrequested refactors, or unverified test suites consume scarce maintainer hours and receive the `extractive` label or immediate closure.
+
+::: {.callout-important}
+**Practical AI Hygiene Rule:** If you use an editor assistant for mechanical refactoring or drafting boilerplate tests, keep the diff small, run the full local build + unit test + formatter pipeline (`ctest`, `pytest`, `pre-commit`), verify every symbol against the real headers, write the PR motivation in your own concise prose, and disclose tool assistance honestly.
+:::
+
+## Maintainer Burnout Prevention, Governance, and Corporate Sponsorship [Advanced to Expert]
+
+PROJ, GEOS, and GDAL underpin trillion-dollar cloud platforms, climate agencies, autonomous navigation, and national mapping organizations -- yet historically relied on a handful of volunteer or independently contracted maintainers. Sustaining the stack requires institutional engineering, not heroics:
+
+- **Clear governance and RFC gates**: All three projects use **Project Steering Committees (PSCs)** operating under explicit RFC processes (`PROJ RFC 1`, `GEOS RFC 1`, `GDAL RFC 1`) so no single maintainer absorbs unilateral blame for rejecting out-of-scope features or breaking changes.
+- **Automated quality and release guardrails**: Investing in `HOWTO-RELEASE` checklists, GitHub Actions CI matrices, `oss-fuzz` continuous fuzzing, and strict EOL schedules (such as `GEOS RFC 11`) converts stressful manual release marathons into predictable engineering routines.
+- **The GDAL Sponsorship Program (`GSP`) and NumFOCUS**: Under **GDAL RFC 80** and **RFC 83**, GDAL established fiscal sponsorship through NumFOCUS and launched the **GDAL Sponsorship Program (`GSP`)**. Gold, Silver, Bronze, and Supporter sponsors (including Esri, Planet, NASA, Safe Software, Google, NOAA, GeoCzech, LINZ, MiraMon, and Vantor, listed in `gdal/doc/source/sponsors/index.rst`) fund core maintenance, infrastructure modernization (such as the CMake build migration under RFC 84), and cross-cutting bug triage that individual feature contracts rarely cover.
+- **OSGeo Service Providers (`RFC 79`)**: Organizations needing guaranteed SLAs, custom drivers, or upstreamed fixes can engage Core Contributor consultancies listed in GDAL and PROJ's Service Providers directories (such as Spatialys and Hobu, Inc.) rather than expecting unpaid volunteers to debug commercial deadlines.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Convert one recurring geospatial workflow question you solved into a concise documentation PR for PROJ, GEOS, or GDAL so future users find the canonical answer.
+- Practice isolating downstream errors (`QGIS`, `GeoPandas`, `PostGIS`) down to `projinfo`, `geosop`, or `gdalinfo` MREs before opening upstream tickets.
+- Advocate inside your organization for corporate membership in the **GDAL Sponsorship Program (`GSP`)** or funding OSGeo/service-provider maintenance contracts proportional to your stack usage.
+- Attend a local or virtual FOSS4G code sprint to help triage stale GitHub issues and verify fixed reproducers.
+
+### Contribution Topics for Developers
+
+- Pick one `"good first issue"` or documentation gap in `OSGeo/PROJ`, `libgeos/geos`, or `OSGeo/gdal`, build from source with sanitizers enabled, and submit a minimal, well-tested PR.
+- Help port missing JTS geometry algorithms or performance short-circuits into `libgeos/geos` (and backport GEOS optimizations to JTS per `DEVELOPER-NOTES.md`).
+- Contribute `oss-fuzz` harnesses or `pytest` regression tests for edge-case file headers, dynamic CRS epochs, and malformed WKB inputs.
+- Volunteer as a release-candidate tester across Linux, macOS, Windows, and `conda-forge` pre-release builds to catch ABI or packaging regressions early.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL Contributing, Governance, and LLM Tool Policy (`ai_tool_policy.rst`)](https://gdal.org/en/stable/community/ai_tool_policy.html)
+- [GDAL RFC 80: NumFOCUS Relationship and Sponsorship Program](https://gdal.org/en/stable/development/rfc/rfc80_numfocus_relationship.html)
+- [GDAL Sponsors and Service Providers](https://gdal.org/en/stable/sponsors/index.html)
+- [PROJ Contributing Guide and AI/LLM Tool Policy](https://proj.org/en/stable/community/ai_tool_policy.html)
+- [GEOS Developer Notes (`DEVELOPER-NOTES.md`) and RFCs](https://libgeos.org/project/rfcs/)
+- [Open Source Geospatial Foundation (OSGeo)](https://www.osgeo.org/)
+
+### Wikipedia
+- [Open Source Geospatial Foundation](https://en.wikipedia.org/wiki/Open_Source_Geospatial_Foundation)
+- [GDAL](https://en.wikipedia.org/wiki/GDAL)
+- [PROJ](https://en.wikipedia.org/wiki/PROJ)
+- [JTS Topology Suite](https://en.wikipedia.org/wiki/JTS_Topology_Suite)
+
+### YouTube Videos
+- [Digital Sovereignty and Open Source Software for Geo](https://www.youtube.com/watch?v=0u6tPM-USHY)
+- [FOSS4G 2025 | Moving from Science to Product: Making Open GIS Software Work for Us](https://www.youtube.com/watch?v=8AdNEuXy3rs)
+- [2025 FOSS4G NA | GDAL's New CLI - Dan Baston](https://www.youtube.com/watch?v=caprt4axc1U)
+- [FOSS4GE 2025 | State of GDAL: what's new in 3.10 and 3.11?](https://www.youtube.com/watch?v=InAo7kGhfYo)

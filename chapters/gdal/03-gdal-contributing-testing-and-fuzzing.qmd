@@ -1,0 +1,153 @@
+# Contributing to GDAL: Fast Builds, Drivers, Algorithms, Testing, and Fuzzing {#sec-gdal-contributor}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Expert | **Perspectives:** Contributor | **Scope:** `BUILDING.md`, `CONTRIBUTING.md`, `CMakeLists.txt`, and `gdal.cmake`; fast Ninja + `ccache` + ASan/UBSan builds; raster/vector driver anatomy and security checklist; adding `GDALAlgorithm` subcommands (RFC 104); `pytest` and GoogleTest (RFC 88) suites plus `gdal-autotest2`; `fuzzers/` and OSS-Fuzz; Sphinx/Breathe docs and open contributor targets (`BUG-008`--`BUG-012`)
+:::
+
+Because GDAL supports well over two hundred formats, new contributors often worry that compiling the tree takes hours or that touching one driver risks breaking the entire ecosystem. In reality, GDAL's CMake build system (`CMakeLists.txt` and `gdal.cmake`) lets you compile a stripped-down core plus a single target driver in under a minute, validate changes immediately with `pytest` and GoogleTest, and reproduce memory bugs locally with `libFuzzer` and sanitizers. Before opening a pull request, read `CONTRIBUTING.md` and RFC 111 (`doc/source/community/ai_tool_policy.rst`): GDAL strictly prohibits "vibe-coded" submissions and bans autonomous AI agents from opening PRs without thorough human understanding, verification, and responsibility.
+
+## Fast Local CMake + Ninja + `ccache` Builds `[Intermediate]`
+
+As documented in `BUILDING.md`, CMake is the sole supported build system since GDAL 3.6 (legacy autoconf and nmake files were removed), and out-of-source build directories are mandatory. A full build linking every optional format dependency (HDF5, NetCDF, Arrow/Parquet, Poppler, TileDB, SpatiaLite) is slow; for focused driver or core development, disable optional drivers globally and enable only what you are testing:
+
+```bash
+# Minimal fast build: core + GeoTIFF + GeoPackage + target driver (Ninja + ccache)
+cmake -B build -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+  -DGDAL_BUILD_OPTIONAL_DRIVERS=OFF \
+  -DOGR_BUILD_OPTIONAL_DRIVERS=OFF \
+  -DGDAL_ENABLE_DRIVER_GTIFF=ON \
+  -DOGR_ENABLE_DRIVER_GPKG=ON \
+  -DBUILD_TESTING=ON
+
+cmake --build build -j"$(nproc)"
+```
+
+Two additional CMake capabilities streamline development and debugging:
+
+1. **Plugin Drivers (`GDAL_ENABLE_PLUGINS`):** In `gdal.cmake`, drivers with heavy external dependencies can be built as dynamically loaded shared modules (`gdal_<NAME>.so` / `ogr_<NAME>.so`) via `-DGDAL_ENABLE_PLUGINS=ON` or per-driver overrides (`-DGDAL_ENABLE_FRMT_<FOO>_PLUGIN=ON`, `-DOGR_ENABLE_<FOO>_PLUGIN=ON`). Because GDAL enforces `-Wl,--no-undefined` on shared modules and defers loading via `GDALPluginDriverProxy` (RFC 96), you can iterate on a plugin driver without relinking `libgdal` or Python bindings.
+2. **Sanitizer Builds (ASan / UBSan):** To catch heap buffer overflows, use-after-free bugs, and signed integer overflows locally before CI or OSS-Fuzz flags them, configure with Clang and sanitizers:
+
+```bash
+cmake -B build-asan -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g" \
+  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g" \
+  -DGDAL_BUILD_OPTIONAL_DRIVERS=OFF \
+  -DOGR_BUILD_OPTIONAL_DRIVERS=OFF
+```
+
+Note that when running `pytest` under AddressSanitizer, `autotest/asan_suppressions.txt` and `autotest/ubsan_suppressions.txt` suppress known third-party library noise outside GDAL's control.
+
+## Anatomy of a Modern Driver and Security Checklist `[Advanced]`
+
+Every raster driver (`frmts/<name>/`) subclasses `GDALDataset` and `GDALRasterBand`, while every vector driver (`ogr/ogrsf_frmts/<name>/`) subclasses `GDALDataset` and `OGRLayer`. Modern GDAL drivers follow strict structural and security conventions (`doc/source/user/security.rst`):
+
+1. **Fast Non-Opening Identification (`Identify`):** Implement a static `Identify(GDALOpenInfo *poOpenInfo)` that checks magic bytes in `poOpenInfo->pabyHeader` (`poOpenInfo->nHeaderBytes`), directory layouts, or connection prefixes (`GDAL_KNOWN_CONNECTION_PREFIXES`) without opening full streams or touching network files unnecessarily.
+2. **Registration & Deferred Metadata (`GDALRegister_<Name>`):** Populate `GDALDriver` metadata items (`GDAL_DCAP_RASTER` / `GDAL_DCAP_VECTOR`, `GDAL_DMD_EXTENSIONS`, `GDAL_DMD_CREATIONDATATYPES`, `GDAL_DMD_CREATIONOPTIONLIST`, `GDAL_DMD_OPENOPTIONLIST`) cleanly so `gdal --drivers --json` and plugin proxies (RFC 96) advertise capabilities without loading driver code eagerly.
+3. **Bounded Dimensions and Overflow Checks:** Immediately after parsing raster headers, call `GDALCheckDatasetDimensions(nXSize, nYSize)` and `GDALCheckBandCount(nBands, ...)` (`gcore/gdal_misc.cpp`). Compute buffer sizes using 64-bit `GIntBig` / `size_t` with overflow guards (`CPLSM` safe math helpers or `std::numeric_limits<size_t>::max()` checks) before calling `VSI_MALLOC2_VERBOSE` / `VSI_CALLOC_VERBOSE` so a crafted 12-byte header claiming $10^9 \times 10^9$ pixels cannot wrap a 32-bit `int` multiplication into a tiny allocation and cause a heap overflow.
+4. **Safe Path Manipulation (RFC 105):** Never store raw pointers returned by legacy `CPLGetPath()`, `CPLGetBasename()`, or `CPLFormFilename()` across multiple calls (their rotating 10-slot thread-local buffer caused historical OSS-Fuzz overflows). Always call `CPLGetPathSafe()`, `CPLGetBasenameSafe()`, and `CPLFormFilenameSafe()` returning `std::string`.
+5. **XML and Archive Defenses:** XML-based drivers must guard against Billion Laughs / XML entity expansion attacks (see `ogr/ogr_expat.cpp` and `CPLParseXMLString` limits), while archive/compressed drivers must bound uncompressed payload sizes relative to file size or stream iteratively rather than allocating unbounded decompression buffers from untrusted header integers.
+
+## Adding a `GDALAlgorithm` Subcommand (`apps/gdalalg_*`) `[Intermediate to Advanced]`
+
+Under **RFC 104**, every new subcommand of the unified `gdal` CLI is implemented as a C++ class inheriting from `GDALAlgorithm` (`gcore/gdalalgorithm.h` / `gcore/gdalalgorithm_cpp.h`) inside `apps/gdalalg_*.cpp` rather than a bespoke `main()` binary with ad-hoc `argv` parsing.
+
+A minimal algorithm implementation (see `apps/gdalalg_raster_mosaic.cpp` or `apps/gdalalg_vector_concat.cpp` for idiomatic patterns) follows four steps:
+
+1. **Define Metadata & Arguments in the Constructor:** Pass `NAME`, `DESCRIPTION`, and `HELP_URL` to `GDALAlgorithm(...)`, and declare strongly typed arguments via `AddArg()`, `AddInputDatasetArg()`, `AddOutputDatasetArg()`, or `AddCreationOptionsArg()`. GDAL automatically generates `--help`, `--json-usage`, bash completions, Python `gdal.Algorithm` bindings, and pipeline composability from these argument declarations.
+2. **Implement `RunImpl(GDALProgressFunc, void *)` (or `RunStep(GDALPipelineStepRunContext &)` for pipeline-capable steps):** Validate argument combinations, invoke core `gcore/` or `alg/` functions (or reuse existing library options like `GDALBuildVRTOptions`), and populate `m_outputDataset`.
+3. **Register in `GDALGlobalAlgorithmRegistry`:** Register the subcommand factory in the parent dispatcher (`gdalalg_raster.cpp`, `gdalalg_vector.cpp`, or `gdalalg_mdim.cpp`) and add the `.cpp`/`.h` pair to `apps/CMakeLists.txt`.
+4. **Update Tests and `--json-usage` Docs:** Add `pytest` cases under `autotest/utilities/test_gdalalg_*.py` exercising CLI execution, pipeline chaining (`!`), and Python `gdal.Run(...)`.
+
+## Testing: `pytest`, GoogleTest (RFC 88), and `gdal-autotest2` `[Intermediate]`
+
+GDAL separates behavioral/driver verification from C++-only unit testing:
+
+- **Python `pytest` Suite (`autotest/`):** Adopted in RFC 72, `autotest/` holds thousands of tests organized by subsystem (`autotest/gdrivers/`, `autotest/ogr/`, `autotest/osr/`, `autotest/gcore/`, `autotest/alg/`, `autotest/utilities/`). After building GDAL with Python bindings, run targeted suites directly via CTest or `pytest`:
+
+```bash
+# Run a single driver test file via pytest
+PYTHONPATH=build/swig/python pytest autotest/gdrivers/gtiff.py -k "cog"
+
+# Run via CTest from the build directory
+ctest --test-dir build -R "autotest_gdrivers" --output-on-failure
+```
+
+- **GoogleTest C++ Suite (`autotest/cpp/`, RFC 88):** Replaces the legacy TUT framework for testing C++ move/copy semantics, `CPL` internals, `GDALRasterBlock` cache invariants, `GDALGeoTransform`, and `OGRSpatialReference` C++ APIs not exposed via SWIG. Controlled by `USE_EXTERNAL_GTEST=YES/NO`.
+- **`schwehr/gdal-autotest2`:** As analyzed in @sec-autotest2, `gdal-autotest2` complements upstream `autotest/` with 504 Google-style C++/Python test files and 30 fuzzers emphasizing boundary conditions, malformed inputs, and clean-room coverage (always respecting the strict exclusion of proprietary SDK trees).
+
+## Writing `fuzzers/` Harnesses and Reproducing OSS-Fuzz Crashes `[Advanced to Expert]`
+
+GDAL participates continuously in Google's **OSS-Fuzz** (`fuzzers/`), which tests untrusted byte buffers against raster, vector, geometry, CRS, and algorithm parsers at scale [@oss_fuzz]. Core harnesses include:
+
+| Fuzzer Source (`fuzzers/`) | Target Entry Point & Coverage |
+|---|---|
+| `gdal_fuzzer.cpp` | Writes fuzzed bytes to `/vsimem/test`, calls `GDALOpenEx` + reads blocks/metadata/multidim attributes |
+| `ogr_fuzzer.cpp` | Opens fuzzed `/vsimem/` inputs with `GDAL_OF_VECTOR`, iterates layers, features, geometries, and spatial filters |
+| `gdal_translate_fuzzer.cpp` / `gdal_vector_translate_fuzzer.cpp` | Exercises `GDALTranslate` and `GDALVectorTranslate` option and format-conversion paths |
+| `gdal_algorithm_fuzzer.cpp` | Fuzzes `GDALAlgorithm` CLI parsing and execution paths (RFC 104) |
+| `wkb_import_fuzzer.cpp` / `wkt_import_fuzzer.cpp` / `gml_geom_import_fuzzer.cpp` | Direct geometry parser fuzzing (`createFromWkb`, `createFromWkt`, `GML`) |
+| `osr_set_from_user_input_fuzzer.cpp` | Fuzzes `OGRSpatialReference::SetFromUserInput()` CRS string/WKT/PROJJSON parsing |
+
+To simulate OSS-Fuzz harnesses locally (`fuzzers/README.TXT`):
+
+1. Build dummy fuzzers (linking `fuzzers/fuzzingengine.cpp`, which executes `LLVMFuzzerTestOneInput` on a single input file without needing full `libFuzzer` orchestration) or run Clang with `-fsanitize=fuzzer,address,undefined`.
+2. Reproduce an OSS-Fuzz testcase by passing the downloaded crash artifact directly to the binary (`./gdal_fuzzer /path/to/clusterfuzz-testcase-minimized-...`).
+3. Keep `LLVMFuzzerInitialize()` configuration constraints intact (e.g., `GDAL_HTTP_TIMEOUT=1`, `GDAL_CACHEMAX=1000`, `DISABLE_OPEN_REAL_NETCDF_FILES=YES`) so fuzzing remains deterministic, bounded in RAM, and offline.
+
+## Authoring Sphinx/Breathe Docs, RFCs, and Open Contributor Targets `[Intermediate to Advanced]`
+
+Documentation lives in `doc/source/` using reStructuredText processed by **Sphinx** and **Breathe** (bridging Doxygen XML comments from C/C++ headers directly into `gdal.org`). When adding a driver option, update both the driver's C++ `GDAL_DMD_CREATIONOPTIONLIST` XML string *and* its `doc/source/drivers/{raster,vector}/<name>.rst` page; CI runs `doc_checks.yml` to catch broken cross-references, spelling errors (`.. spelling:word-list::`), and Doxygen warnings. Major architectural or breaking proposals require an RFC under `doc/source/development/rfc/` following `rfc1_pmc.rst`.
+
+### High-Impact Open Targets from the Handbook Bug Registry
+
+Contributors looking for concrete, verified first PRs can tackle the GDAL bugs audited in `BUGS.md` (@sec-app-bugs):
+
+- **`BUG-008` (`OSGeo/gdal#15670`):** Fix `apps/gdalalg_vector_concat.cpp` so concatenating single-geometry layers with mismatched geometry column names (`geom` vs `wkb_geometry`) maps geometries cleanly instead of silently dropping them.
+- **`BUG-009` (`OSGeo/gdal#15803`):** Update `ogr/ogrsf_frmts/openfilegdb/` transaction rollback logic so `.atx` attribute index sidecar files are restored alongside table files on `RollbackTransaction()`.
+- **`BUG-010` (`OSGeo/gdal#15784`):** Surface underlying `/vsicurl/` VFS open errors via `CPLError(CE_Failure, ...)` in `ogr/ogrsf_frmts/sqlite/` instead of failing silently.
+- **`BUG-011` (`OSGeo/gdal#8014`):** Add a vector-side index entry for `MBTiles` under `doc/source/drivers/vector/` so the official driver index matches GDAL's dual-mode `DCAP_RASTER` + `DCAP_VECTOR` capabilities.
+- **`BUG-012` (`OSGeo/gdal#11259`):** Align SWIG Python docstring annotations in `swig/include/gdal.i` (`GCPsToGeoTransform`) with the actual `RETURN_NONE` Python return signature.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Convert reproducible user bug reports into minimal `/vsimem/` or small-fixture test cases ready for `autotest/gdrivers/` or `autotest/ogr/`.
+- Review `doc/source/drivers/` pages against `gdal --drivers --json` output and submit documentation PRs for missing option defaults, `BUG-011` (`MBTiles`), or `BUG-012` (`GCPsToGeoTransform`).
+- Test pre-release builds or sanitizer containers against internal production datasets and report crashes or regressions before release candidates freeze.
+
+### Contribution Topics for Developers
+
+- Implement fixes and `pytest` / GoogleTest regressions for `BUG-008`, `BUG-009`, or `BUG-010`.
+- Expand `fuzzers/` seed corpora and add harnesses for newly introduced `GDALAlgorithm` subcommands or binary parsers.
+- Migrate remaining legacy `CPLGetPath`/`CPLFormFilename` callers in drivers to `CPLGetPathSafe`/`CPLFormFilenameSafe` per RFC 105.
+- Write clean-room unit tests in `autotest/` or `schwehr/gdal-autotest2` targeting uncovered edge cases, `GIntBig` boundary dimensions, and error-recovery paths.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL Build Hints & CMake Options](https://gdal.org/en/stable/development/building_from_source.html)
+- [GDAL Developer Practices & AI Tool Policy (RFC 111)](https://gdal.org/en/stable/community/ai_tool_policy.html)
+- [RFC 88: Use GoogleTest Framework for C/C++ Unit Tests](https://gdal.org/en/stable/development/rfc/rfc88_googletest.html)
+- [RFC 104: Adding a `gdal` Front-End Command Line Interface](https://gdal.org/en/stable/development/rfc/rfc104_gdal_cli.html)
+- [RFC 105: Add and Use Safe Path Manipulation Functions](https://gdal.org/en/stable/development/rfc/rfc105_safe_path_manipulation_functions.html)
+- [GDAL Security Considerations Checklist](https://gdal.org/en/stable/user/security.html)
+- [schwehr/gdal-autotest2 Repository](https://github.com/schwehr/gdal-autotest2)
+
+### Wikipedia
+- [CMake](https://en.wikipedia.org/wiki/CMake)
+- [Fuzzing](https://en.wikipedia.org/wiki/Fuzzing)
+- [Code sanitizer](https://en.wikipedia.org/wiki/Code_sanitizer)
+- [SWIG](https://en.wikipedia.org/wiki/SWIG)
+- [GDAL](https://en.wikipedia.org/wiki/GDAL)
+
+### YouTube Videos
+- [Making Fuzzing Part of Your Software Development Lifecycle](https://www.youtube.com/watch?v=eg7SiXr31Qk)
+- [Short Intro to OSS-Fuzz | How to Find and Fix Bugs in Open-Source at Scale](https://www.youtube.com/watch?v=SmH3Ys_k8vA)
+- [FOSS4GE 2024 | Improving interoperability between OpenDRIVE HD map data and GIS using GDAL](https://www.youtube.com/watch?v=BSfS39e-ryQ)
+- [C++ Build Systems: Modern Tools & CMake Tutorial for Beginners](https://www.youtube.com/watch?v=TFJXbhXlEbw)

@@ -1,0 +1,146 @@
+# GDAL Architecture: Core Subsystems, Drivers, Warper, and APIs {#sec-gdal-internals}
+
+::: {.chapter-meta}
+**Level:** Advanced to Expert | **Perspectives:** Contributor / Maintainer | **Scope:** `port/`, `gcore/`, `ogr/`, `frmts/`, `alg/`, and `apps/` internals; `CPL` portability layer; `GDALRasterBlock` cache and RFC 101 thread-safety; `GDALWarpOperation`/`GDALWarpKernel` SIMD and edge handling; OGR-PROJ-GEOS and RFC 86 Arrow streams; VSI/SOZip; C vs RFC 109 split C++ APIs
+:::
+
+Internally, `libgdal` is a modular C++20 codebase organized into six foundational directories inside `OSGeo/gdal` (@fig-gdal-stack-arch): `port/` (Common Portability Library and VSI), `gcore/` (raster/multidimensional core, block cache, algorithm framework, and driver manager), `ogr/` (vector geometry, spatial reference, and `ogrsf_frmts/` vector drivers), `frmts/` (raster and multidimensional drivers), `alg/` (warper, rasterize, contour, viewshed, and transformers), and `apps/` (CLI utilities and `gdalalg_*` algorithms). Understanding how data, locks, buffers, and error state flow across these boundaries is essential for writing fast, thread-safe, memory-bounded geospatial code.
+
+![Cross-stack architecture connecting PROJ, GEOS, and GDAL core subsystems, language bindings, and underlying codec and storage substrates.](../../figures/fig11_stack_architecture.png){#fig-gdal-stack-arch}
+
+## Repository Layout and Subsystem Boundaries `[Advanced]`
+
+| Directory | Responsibility | Key Entry Points & Headers |
+|---|---|---|
+| `port/` | OS portability, strings, JSON/XML parsers, threads, HTTP/cloud auth, VSI | `cpl_port.h`, `cpl_string.h`, `cpl_conv.h`, `cpl_error.h`, `cpl_vsi.h`, `cpl_vsi_virtual.h`, `cpl_virtualmem.h` |
+| `gcore/` | `GDALDriver`, `GDALDataset`, `GDALRasterBand`, `GDALRasterBlock`, `GDALGroup`/`GDALMDArray`, `GDALAlgorithm` | `gdal.h`, `gdal_priv.h`, `gdal_raster_cpp.h`, `gdal_multidim.h`, `gdalalgorithm.h` |
+| `ogr/` | `OGRGeometry`, `OGRSpatialReference`, `OGRCoordinateTransformation`, `OGRFeature`, `OGRLayer`, vector drivers (`ogrsf_frmts/`) | `ogr_api.h`, `ogr_core.h`, `ogr_geometry.h`, `ogr_spatialref.h`, `ogr_feature.h`, `ogrsf_frmts.h`, `ogr_recordbatch.h` |
+| `frmts/` | Over 140+ built-in and plugin raster/multidim driver subdirectories (`gtiff/`, `vrt/`, `gti/`, `gdalg/`, `zarr/`, `netcdf/`) | `gdal_frmts.h`, per-driver `*dataset.cpp` |
+| `alg/` | Resampling, reprojection, GCP/RPC/TPS/geoloc transformers, contouring, rasterization, viewshed, zonal stats | `gdal_alg.h`, `gdalwarper.h`, `gdalwarpoperation.cpp`, `gdalwarpkernel.cpp`, `gdaltransformer.cpp` |
+| `apps/` | Standalone tools (`gdalinfo_bin.cpp`, `gdalwarp_bin.cpp`) and `GDALAlgorithm` implementations (`gdalalg_*.cpp`) | `gdal_utils.h`, `gdalalg_main.cpp`, `gdalalg_abstract_pipeline.cpp` |
+
+## The `CPL` Portability Layer (`port/`) `[Advanced]`
+
+GDAL predates modern C++ standard filesystem, networking, and threading facilities, and still runs on platforms ranging from WebAssembly and 32-bit ARM to big-endian `s390x` mainframes. `port/` isolates OS differences behind the **Common Portability Library (CPL)**:
+
+- **Strings & Option Lists:** `CPLString` extends `std::string` with `Printf()`, `Trim()`, and case-insensitive helpers, while `CPLStringList` (wrapping C-style `char **` `CSLConstList`) manages `KEY=VALUE` open/creation option lists cleanly via RAII. Safe path helpers (`CPLGetPathSafe()`, `CPLFormFilenameSafe()` added in RFC 105) return `std::string` to replace legacy rotating thread-local static buffers.
+- **Error Handling (`cpl_error.h` / `cpl_error.cpp`):** `CPLError(CPLErr eErrClass, CPLErrorNum err_no, const char *fmt, ...)` routes `CE_None`, `CE_Debug`, `CE_Warning`, `CE_Failure`, and `CE_Fatal` through a stack of error handlers (`CPLPushErrorHandler` / `CPLPopErrorHandler` / `CPLQuietErrorHandler`) with optional per-handler user data (RFC 37). Errors are stored in thread-local storage (`CPLGetLastErrorMsg()`, `CPLGetLastErrorNo()`), which is why calling `CPLErrorReset()` before a guarded call is good practice.
+- **Configuration Options (`cpl_conv.cpp`, `cpl_known_config_options.h`):** `CPLGetConfigOption(key, default)` checks thread-local overrides (`CPLSetThreadLocalConfigOption`) first, then process-wide overrides (`CPLSetConfigOption`), and finally environment variables (`getenv`). `cpl_known_config_options.h` serves as the central registry of documented config keys.
+- **Virtual Memory (`cpl_virtualmem.h`, RFC 45):** `CPLVirtualMem` exposes `mmap`-backed (on Linux/POSIX via `SIGSEGV` page-fault handlers or file mappings) and portable cache-backed virtual address spaces so multi-gigabyte raw arrays or huge rasters can be addressed as flat memory pointers (`CPLVirtualMemPin`) with bounded physical RAM usage.
+
+## Raster Core, Block Cache, and RFC 101 Thread-Safety (`gcore/`) `[Advanced to Expert]`
+
+### `GDALDataset`, `GDALRasterBand`, and `GDALRasterBlock`
+
+At runtime, raster reading operates through two complementary paths:
+
+1. **Block-oriented I/O (`IReadBlock` / `IWriteBlock`):** Drivers implement `IReadBlock(int nBlockXOff, int nBlockYOff, void *pData)` to decode exactly one native tile or strip into a `GDALRasterBlock`. `GDALRasterBand::GetLockedBlockRef()` checks the band's block cache (`GDALAbstractBandBlockCache` -- either a dense `GDALArrayBandBlockCache` or sparse `GDALHashSetBandBlockCache`), and on a cache miss allocates a `GDALRasterBlock`, invokes `IReadBlock()`, and registers the block in the **global Least-Recently-Used (LRU) block list** (`poNewest` / `poOldest` in `gcore/gdalrasterblock.cpp`).
+2. **Windowed I/O (`IRasterIO`):** When an application calls `GDALDataset::RasterIO()` or `GDALRasterBand::RasterIO()` over an arbitrary window $(x_{\text{off}}, y_{\text{off}}, w, h)$ into a buffer of size $(w_{\text{buf}}, h_{\text{buf}})$ with resampling (`GRIORA_NearestNeighbour`, `GRIORA_Bilinear`, `GRIORA_Cubic`, `GRIORA_Lanczos`, etc., per RFC 51), `GDALRasterBand::IRasterIO()` defaults to iterating over intersecting blocks via `GetLockedBlockRef()`, copying/resampling into the caller's buffer. Drivers such as `GTiff`, `COG`, or `WMS` override `IRasterIO()` (and dataset-level `GDALDataset::IRasterIO()` for pixel-interleaved multi-band reads) to select overviews, issue coalesced HTTP range reads, or bypass the global block cache when transferring large regions directly.
+
+### Global Block Cache Sizing and Contention (`GDAL_CACHEMAX`)
+
+`gcore/gdalrasterblock.cpp` governs the global LRU eviction budget via `GDAL_CACHEMAX` (defaulting to `"5%"` of physical RAM when unset, or an integer interpreted in MB when `< 100000` and bytes above that; use `GDALSetCacheMax64()` in C/C++ for values $> 2\text{ GiB}$). Every block insertion or eviction acquires `hRBLock`, whose synchronization primitive is tunable via `GDAL_RB_LOCK_TYPE` (`ADAPTIVE` mutex by default, `RECURSIVE`, or `SPIN`).
+
+### Read-Only Raster Thread-Safety (RFC 101)
+
+Historically, a single `GDALDataset*` instance was *not* thread-safe (even for concurrent reads) because internal decompression buffers, `VSILFILE` seek offsets, and current-directory state were mutable per-dataset members. **RFC 101** (GDAL 3.10) introduced explicit read-only raster thread-safety:
+
+- Opening with `GDAL_OF_RASTER | GDAL_OF_THREAD_SAFE` (or wrapping an existing dataset with `GDALGetThreadSafeDataset(std::move(poDS), GDAL_OF_RASTER)`) guarantees safe concurrent calls across worker threads without external mutexes.
+- `GDALDataset::IsThreadSafe(int nScopeFlags)` (C API: `GDALDatasetIsThreadSafe()`) queries whether an instance natively supports concurrent `GDAL_OF_RASTER` reads. If the underlying driver is not natively thread-safe, `GDALGetThreadSafeDataset()` returns a thread-safe proxy wrapper (`GDALThreadSafeDataset` using `thread_local` per-thread cloned/reopened datasets on demand) that must be released via `GDALDataset::ReleaseRef()`.
+
+## The Warper Subsystem (`alg/gdalwarpoperation.cpp` & `gdalwarpkernel.cpp`) `[Expert]`
+
+Image reprojection and resampling in GDAL are orchestrated by `GDALWarpOperation` and executed tile-by-tile by `GDALWarpKernel`:
+
+```
+Destination Chunk (dst_x, dst_y, dst_w, dst_h)
+   |
+   +--> ComputeSourceWindow(): sample destination edges (or grid if SAMPLE_GRID=YES)
+   |      via pfnTransformer (inverse: dst -> src), expand by kernel radius + SOURCE_EXTRA
+   |
+   +--> Chunk splitting: if required src+dst buffers exceed dfWarpMemoryLimit,
+   |      recursively bisect destination chunk along longest axis
+   |
+   +--> GDALWarpKernel::PerformWarp():
+          1. Read source chunk (with mask/alpha) into working buffer
+          2. Evaluate coordinate transformer (exact or GDALCreateApproxTransformer)
+          3. Run type- & resampling-specialized kernel (scalar or SSE2/AVX2 SIMD)
+          4. Write warped chunk (and alpha/dst mask) to destination dataset
+```
+
+Key architectural mechanisms prevent common reprojection artifacts and bottlenecks:
+
+- **Chunk Sizing (`dfWarpMemoryLimit`):** `GDALWarpOperation::ChunkAndWarpImage()` (or `ChunkAndWarpMulti()` when `NUM_THREADS > 1` overlaps I/O and CPU threads) recursively splits the destination raster until source and destination working buffers fit inside `dfWarpMemoryLimit` (default 64 MB unless overridden via `-wm`). Larger chunks reduce source edge re-reads and transformer overhead, while excessively small chunks amplify I/O amplification.
+- **Approximate Transformer (`GDALCreateApproxTransformer`):** Evaluating a full PROJ coordinate transformation (especially grid-shift pipelines) for every pixel is expensive. By default (`-et 0.125`), `GDALCreateApproxTransformer2()` (`alg/gdaltransformer.cpp`) evaluates exact coordinates along a scanline's endpoints and midpoint, fitting linear interpolation if the midpoint error is within `dfMaxError` pixels (0.125 px default) and recursively subdividing otherwise.
+- **`SOURCE_EXTRA` and `SAMPLE_GRID` (`alg/gdalwarper.cpp`):** `ComputeSourceWindow()` normally transforms points along the boundary of the destination chunk (`21` points per edge by default) to bound the needed source rectangle. When reprojecting across singularities, poles, or highly nonlinear projections (e.g., Polar Stereographic to EPSG:4326, or crossing the antimeridian at $\pm 180^\circ$), interior source points can fall outside the bounding box of the boundary samples. Setting `SAMPLE_GRID=YES` forces interior grid sampling inside the chunk, while `SOURCE_EXTRA=<N>` pads the computed source window by $N$ extra pixels to catch neighboring pixels needed by wide resampling kernels (like Lanczos) or curved edges.
+- **Antimeridian and Polar Edge Handling:** In `gdalwarpkernel.cpp` and `gdalwarper.cpp`, heuristics detect longitude wraparound ($\Delta X \approx 360^\circ$) along scanlines and around the poles, clamping or re-evaluating exact transforms near discontinuities rather than interpolating linearly across the entire globe.
+- **SIMD Acceleration:** `alg/gdalwarpkernel.cpp` compiles dedicated SSE2 (`GWKResampleNoMasks_SSE2_T`) and AVX2/SSSE3 horizontal/vertical convolution paths (`USE_SSE2`, `gdal_avx2_emulation.hpp`) for `Byte`, `UInt16`, `Int16`, and `Float32` bilinear, cubic, and Lanczos kernels when mask flags allow branchless vector loads.
+
+## OGR, PROJ, GEOS, and Arrow Integration (`ogr/`) `[Advanced]`
+
+GDAL's vector engine acts as the glue connecting storage formats, geodesy, and computational geometry:
+
+- **OGR -- PROJ Bridge (`ogr/ogr_spatialref.h`, `ogr/ogrct.cpp`):** `OGRSpatialReference` wraps a PROJ `PJ*` CRS object (`PJ_CONTEXT` per thread or dataset), supporting WKT2:2019 (ISO 19162), PROJJSON, EPSG codes, and coordinate epochs (RFC 81). `OGRCoordinateTransformation` (`OGRCreateCoordinateTransformation`) builds PROJ late-binding `proj_create_crs_to_crs` pipelines, honoring `OAMS_AUTHORITY_COMPLIANT` vs `OAMS_TRADITIONAL_GIS_ORDER` axis mapping and `OGRCoordinateTransformationOptions` (area of interest, desired accuracy, fixed pipeline override).
+- **OGR -- GEOS Bridge (`ogr/ogrgeometry.cpp`, `ogr/ogr_geos.h`):** Geometry methods such as `Buffer()`, `Intersection()`, `Union()`, `Difference()`, `Contains()`, `Intersects()`, `IsValid()`, and `MakeValid()` acquire a thread-safe `GEOSContextHandle_t` (`OGRGeometry::createGEOSContext()`), convert the `OGRGeometry` via `OGRGeometry::exportToGEOS(GEOSContextHandle_t hGEOSCtxt, ...)` into a `GEOSGeometry*`, invoke GEOS C API routines (`libgeos_c`), and convert results back via `OGRGeometryFactory::createFromGEOS()`. Calling `OGRGeometry::MakePrepared()` caches a `GEOSPreparedGeometry` (with an internal segment spatial index) for orders-of-magnitude faster repeated spatial predicates.
+- **Columnar Arrow Stream API (RFC 86, `ogr/ogr_recordbatch.h`):** Rather than allocating millions of C++ `OGRFeature` objects across FFI boundaries, `OGRLayer::GetArrowStream(struct ArrowArrayStream *out_stream, CSLConstList papszOptions)` exposes record batches conforming to the zero-copy Apache Arrow C Stream interface [@apache_arrow]. Drivers such as `Parquet`, `Arrow`, `GPKG`, `ADBC`, and `FlatGeobuf` implement native `OLCFastGetArrowStream` paths, while all other OGR drivers automatically inherit a generic `OGRLayer::GetArrowStream()` fallback (`ogr/ogrsf_frmts/generic/ogrlayerarrow.cpp`) that packs `OGRFeature` batches into contiguous Arrow validity bitmaps, offset buffers, and WKB/GeoArrow geometry arrays.
+
+## VSI and SOZip Internals (`port/cpl_vsil*.cpp`) `[Advanced]`
+
+The Virtual System Interface separates path dispatch from byte-stream I/O using two abstract base classes in `port/cpl_vsi_virtual.h`:
+
+1. **`VSIFilesystemHandler`:** Singleton registered per prefix in `VSIFileManager` (`/vsicurl/`, `/vsis3/`, `/vsigs/`, `/vsizip/`, `/vsimem/`, etc.). Implements `Open()`, `Stat()`, `ReadDirEx()`, `Unlink()`, `Mkdir()`, and `Rename()`.
+2. **`VSIVirtualHandle`:** File-handle abstraction exposing `Read()`, `Write()`, `Seek()`, `Tell()`, `Eof()`, `Flush()`, and `ReadMultiRange()` (coalesced scatter-gather HTTP range requests used heavily by Cloud-Optimized GeoTIFF and Parquet).
+
+**`/vsicurl/` (`port/cpl_vsil_curl.cpp`):** Maintains a global LRU cache of 16 KB (or configurable) downloaded chunks keyed by `(URL, offset)` plus connection pooling of `CURL*` handles so adjacent tile reads reuse TLS sessions and avoid duplicate HTTP `GET`s.
+
+**SOZip (`VSISOZipHandle` in `port/cpl_vsil_gzip.cpp`):** Standard DEFLATE-compressed `.zip` files require sequential decompression from byte 0 to seek to offset $N$. Seek-Optimized ZIP (SOZip) breaks large uncompressed files inside a standard `.zip` container into independent compressed chunks (default 32 KB uncompressed) concatenated as raw DEFLATE blocks with flush markers, appending an index table at the end of the file's stream (discovered via a `.sozip.idx` or ZIP extra field). `VSISOZipHandle` reads that index once and translates arbitrary `Seek(offset)` + `Read()` calls into single compressed chunk reads--making `.gpkg.zip` or `.fgb.zip` directly cloud-streamable over `/vsizip//vsicurl/` with 100% compatibility with standard `unzip`.
+
+## C API vs Split C++ API (`RFC 109`) `[Advanced]`
+
+GDAL deliberately maintains two distinct API tiers for external consumers:
+
+- **Stable C API (`gcore/gdal.h`, `ogr/ogr_api.h`, `gcore/gdalalgorithm_c.h`):** Uses opaque handles (`GDALDatasetH`, `GDALRasterBandH`, `OGRLayerH`, `OGRFeatureH`, `GDALAlgorithmH`) and strict C calling conventions (`CPL_DLL`, `CPL_STDCALL`). Source and binary compatibility are preserved across minor and even most major releases. Language bindings (Python SWIG, Rust `gdal`, Java, C#, R `sf`) target this C ABI exclusively.
+- **Public C++ API (`RFC 109`, GDAL 3.12+):** Historically, C++ callers had to `#include "gdal_priv.h"`, a 5,600+ line monolith declaring 35 classes alongside internal CPL/OGR headers. **RFC 109** split `gdal_priv.h` into clean, standalone, fine-grained headers (`gdal_dataset.h`, `gdal_rasterband.h`, `gdal_rasterblock.h`, `gdal_geotransform.h`, `gdal_multidim.h`, `gdal_cpp_functions.h`, etc.) and added three curated entry-point headers:
+  - `gdal_raster_cpp.h`: Raster C++ classes (`GDALDataset`, `GDALRasterBand`, `GDALColorTable`, `GDALGeoTransform`).
+  - `gdal_multidim_cpp.h`: Multidimensional C++ classes (`GDALGroup`, `GDALMDArray`, `GDALDimension`, `GDALAttribute`).
+  - `gdal_vector_cpp.h`: Vector C++ classes (`GDALDataset`, `OGRLayer`, `OGRFeature`, `OGRGeometry`).
+
+Existing code including `gdal_priv.h` remains backward-compatible, while callers migrating toward GDAL 4.0 cleanliness can define `GDAL_4_0_COMPAT` (or `GDAL_PRIV_SKIP_OTHER_GDAL_HEADERS` / `GDAL_PRIV_SKIP_STANDARD_HEADERS`) to eliminate implicit header leakage.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Profile I/O-heavy `gdalwarp` and `COG` workloads with `CPL_DEBUG=ON` and `GDAL_RB_LOCK_DEBUG_CONTENTION=YES`, and report lock-contention or `ComputeSourceWindow` edge-case regressions on large cloud rasters.
+- Test `GDAL_OF_THREAD_SAFE` (RFC 101) across real multi-threaded raster pipelines and flag drivers whose underlying thread-safety wrappers exhibit unexpected memory growth or handle leaks.
+- Benchmark `OGRLayer::GetArrowStream()` vs traditional feature iteration on your real vector formats and report schema-mapping edge cases (e.g., list types, timestamps, or geometry CRS metadata).
+
+### Contribution Topics for Developers
+
+- Implement `OLCFastGetArrowStream` native batch readers in high-throughput vector drivers to bypass generic `OGRFeature` allocation overhead.
+- Extend `alg/gdalwarpkernel.cpp` SIMD kernels (SSE2/AVX2/ARM NEON) to cover additional data types (`Float16`, `Int8`) or masked resampling fast paths while keeping scalar parity tests.
+- Audit drivers for `GDALDataset::GetGeoTransform(GDALGeoTransform &)` adoption and RFC 109 minimal header hygiene (`gdal_raster_cpp.h` / `gdal_vector_cpp.h`).
+- Profile and reduce block-cache lock contention in `gcore/gdalrasterblock.cpp` when dozens of worker threads share a single read-only `GDAL_OF_THREAD_SAFE` dataset.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL C/C++ API Reference (`gdal.h`, `gdal_raster_cpp.h`, `ogr_api.h`)](https://gdal.org/en/stable/api/index.html)
+- [RFC 75: Multidimensional Arrays](https://gdal.org/en/stable/development/rfc/rfc75_multidimensional_arrays.html)
+- [RFC 86: Column-oriented Read API for Vector Layers](https://gdal.org/en/stable/development/rfc/rfc86_column_oriented_api.html)
+- [RFC 101: Raster Dataset Read-Only Thread-Safety](https://gdal.org/en/stable/development/rfc/rfc101_raster_dataset_threadsafety.html)
+- [RFC 109: Split of `gdal_priv.h` and Addition of Public C++ Headers](https://gdal.org/en/stable/development/rfc/rfc109_gdal_cpp_api.html)
+- [SOZip: Seek-Optimized ZIP Specification & GDAL Implementation](https://gdal.org/en/stable/user/virtual_file_systems.html#vsizip-zip-archives)
+
+### Wikipedia
+- [GDAL](https://en.wikipedia.org/wiki/GDAL)
+- [Software portability](https://en.wikipedia.org/wiki/Software_portability)
+- [Virtual file system](https://en.wikipedia.org/wiki/Virtual_file_system)
+- [Apache Arrow](https://en.wikipedia.org/wiki/Apache_Arrow)
+- [Image scaling](https://en.wikipedia.org/wiki/Image_scaling)
+
+### YouTube Videos
+- [FOSS4GE 2025 | State of GDAL: what's new in 3.10 and 3.11?](https://www.youtube.com/watch?v=InAo7kGhfYo)
+- [FOSS4GE 2024 | State of GDAL: what's new in 3.8 and 3.9?](https://www.youtube.com/watch?v=d0S2ooogwMM)
+- [Accelerating geospatial computing using Apache Arrow | RStudio (2022)](https://www.youtube.com/watch?v=kTtRr4kUJro)
+- [2025 FOSS4G NA | GDAL's New CLI - Dan Baston](https://www.youtube.com/watch?v=caprt4axc1U)

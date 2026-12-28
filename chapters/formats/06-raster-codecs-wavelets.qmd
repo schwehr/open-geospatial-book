@@ -1,0 +1,85 @@
+# Raster Deep Dive: Image Codecs, Wavelets & Proprietary SDKs {#sec-raster-codecs}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Advanced | **Perspectives:** User / Contributor / Maintainer | **Scope:** JPEG 2000 family, `JPEGXL`, `WEBP`, `PNG`, `AVIF`, `ECW`, `MrSID`, GPU textures
+:::
+
+Outside tiled scientific containers, GDAL exposes an array of still-image, wavelet, and GPU-texture codecs. Their engineering trade-offs hinge as much on **licensing, patent freedom, and build risk** as on bits-per-pixel compression ratio.
+
+## The JPEG 2000 Family: Open, AGPL, and Commercial SDKs
+
+JPEG 2000 (ISO/IEC 15444) offers wavelet compression, lossless + lossy modes, progressive resolution decoding, and GeoJP2/GMLJP2 georeferencing. GDAL separates its **five** JPEG 2000 drivers by backend library — creating dramatic differences in score, speed, legal exposure, and maintainability:
+
+| Driver | Rank & Score | Backend Library | License Class | Source Inspected? | Practical Verdict |
+|---|---:|---|---|:---:|---|
+| **`JP2OpenJPEG`** | #8 (**68.81**, B) | OpenJPEG | `permissive` (BSD-2-Clause) | Allowed | **Best open-source JP2 driver**; use `NUM_THREADS=ALL_CPUS` |
+| **`JP2Grok`** | #24 (**62.03**, B) | Grok | `restrictive_agpl` (**AGPL-3.0+**) | **NO** | Fast / HTJ2K capable, but AGPL triggers network copyleft |
+| **`JP2KAK`** | #42 (**59.01**, B) | Kakadu SDK | `proprietary_closed` | **NO** | Fastest benchmark; paid commercial SDK + `autotest2` caveats |
+| **`JP2ECW`** | #108 (**42.33**, D) | ERDAS ECW SDK | `proprietary_closed` | **NO** | Free decode EULA, paid encode OEM key; migrate to COG |
+| **`JP2MrSID`** | #116 (**38.39**, D) | Extensis MrSID SDK | `proprietary_closed` | **NO** | Decode-only closed SDK; migrate archives to COG |
+
+::: {.callout-warning}
+**No-Source-Inspection Compliance:** Neither **Kakadu**, **Grok (AGPL-3.0)**, **ECW**, nor **MrSID** source code was inspected. Our `JP2KAK` critique in @sec-autotest2 draws exclusively from public docs and GDAL's own Apache-2.0 test files (`python/gdrivers/jp2kak_test.py` and `cpp/frmts/jp2kak/*_test.cc`).
+:::
+
+**When should you still choose JPEG 2000?** Primarily for interoperability with mandates that require it (Sentinel-2 L1C/L2A SAFE products, national aerial imagery archives, specific defense/NITF profiles, or library digitization). For **new cloud-native imagery**, `COG` with `ZSTD` (lossless), `LERC` (near-lossless float), or `WEBP`/`JPEG`/`JPEGXL` (lossy visual) delivers simpler tooling, faster random range access, and zero commercial SDK friction.
+
+## Proprietary Wavelets: `ECW` (#107, 42.33, D) & `MrSID` (#117, 38.39, D)
+
+Both `ECW` and `MrSID` revolutionized 1990s–2000s desktop viewing of huge orthophotos before tiled `COG` and HTTP range requests existed. In 2026:
+
+- **Read legacy archives** when necessary (using vendor-supplied read-only plugins).
+- **Never author new primary archives** in `ECW` or `MrSID`. Vendor lock-in, closed parsers with no public OSS-Fuzz transparency, weak Linux/ARM64/WASM portability, and paid encoding licenses outweigh their compression advantage over modern `COG` + `WEBP`/`JPEG`/`JPEGXL`.
+
+## Modern Web & Next-Gen Still Image Codecs
+
+| Driver | Rank & Score | Key Strengths | Key Limitations | Recommended Settings |
+|---|---:|---|---|---|
+| **`JPEGXL`** | #27 (61.87, B) | Royalty-free, lossless+lossy, HDR, float, lossless JPEG transcode | Heavier C++ build; uneven desktop/browser support | `LOSSLESS=YES` for archives; `DISTANCE=1.0`, `EFFORT=7` for visual |
+| **`PNG`** | #32 (60.59, B) | Ubiquitous lossless 8/16-bit, per-chunk CRC32, alpha, web native | No tiling, overviews, float32, or rich CRS | `ZLEVEL=6` (or `9`), `WORLDFILE=YES` |
+| **`WEBP`** | #51 (57.01, C) | Small lossy+lossless+alpha, universal browsers | **16,383×16,383 px cap**, Byte only, no tiling | `LOSSLESS=TRUE` (classes) or `QUALITY=80-85` (imagery) |
+| **`JPEG`** | #55 (56.07, C) | Universal, ultra-fast SIMD decode (`libjpeg-turbo`) | Lossy 8-bit only, no alpha/nodata, destroys scientific values | `QUALITY=85`, `WORLDFILE=YES` (visual only!) |
+| **`AVIF`** | #56 (55.68, C) | Royalty-free AV1 still codec, tiny web images, HDR | Slow encode, limited desktop GIS support | `QUALITY=60-75`, `SPEED=6-8` |
+| **`HEIF`** | #77 (48.31, C) | Strong compression ratios | `LGPL-3.0` libheif + **HEVC patent pool risk** | Prefer `AVIF`, `WEBP`, or `COG` |
+| **`EXR`** | #61 (52.80, C) | VFX/HDR float16/float32 open standard | Minimal GIS ecosystem; no CRS conventions | Niche rendering workflows only |
+
+*(Exact live ranks and scores for every codec appear in @sec-raster-catalog.)*
+
+## GPU Texture Formats (`BASISU`, `KTX2`, `DDS`)
+
+`BASISU` and `KTX2` (Apache-2.0 Basis Universal) and `DDS` (public-domain Crunch `crnlib`) target **real-time GPU 3D rendering** (WebGL/Vulkan/Cesium/Unreal) rather than geospatial analysis. They omit CRS, float precision, and lossless round-trips — use them strictly as derived rendering assets, never as master data.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Publish reproducible PSNR/SSIM and file-size comparisons between legacy `ECW`/`MrSID`/`JP2KAK` imagery and open `COG` (`WEBP`, `JPEG`, `JPEGXL`, `ZSTD`) conversions.
+- Report GMLJP2 / GeoJP2 coordinate-system or axis-order bugs encountered when converting Sentinel-2 or national aerial `JP2` archives via `JP2OpenJPEG`.
+- Document clear warning labels in tutorials explaining why `PNG`/`WEBP`/`JPEG` lose `NoData`, float precision, and georeferencing without sidecars or `COG` wrappers.
+
+### Contribution Topics for Developers
+
+- Profile and optimize multi-threaded decoding/encoding in `JP2OpenJPEG` (`frmts/openjpeg/`) and upstream `uclouvain/openjpeg` to narrow the performance gap with commercial SDKs.
+- Improve `JPEGXL` (`COMPRESS=JXL`) integration in `GTiff`/`COG` and standalone `frmts/jpegxl/` for 16-bit and float32 Earth-observation bands.
+- Add fuzzing seed inputs for `JP2OpenJPEG`, `PNG`, `WEBP`, and `AVIF` header/ICC-profile/EXIF-geotag parsers in `OSGeo/gdal/fuzzers/`.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL JP2OpenJPEG Driver Documentation](https://gdal.org/en/stable/drivers/raster/jp2openjpeg.html)
+- [GDAL JP2KAK Driver Documentation](https://gdal.org/en/stable/drivers/raster/jp2kak.html)
+- [OpenJPEG Official Website](https://www.openjpeg.org/)
+- [libjxl (JPEG XL) Repository](https://github.com/libjxl/libjxl)
+- [libavif Repository](https://github.com/AOMediaCodec/libavif)
+
+### Wikipedia
+- [JPEG 2000](https://en.wikipedia.org/wiki/JPEG_2000)
+- [JPEG XL](https://en.wikipedia.org/wiki/JPEG_XL)
+- [WebP](https://en.wikipedia.org/wiki/WebP)
+- [ECW (file format)](https://en.wikipedia.org/wiki/ECW_(file_format))
+- [MrSID](https://en.wikipedia.org/wiki/MrSID)
+
+### YouTube Videos
+- [The Rise and Fall and Rise of JPEG2000 | FOSDEM 2020](https://www.youtube.com/watch?v=UGXeRx0Tic4)
+- [JPEG XL vs JPEG 2000 vs JPEG: Full Comparison](https://www.youtube.com/watch?v=OsoeOtt-7I0)
+- [Every Open Source License Explained in 11 Minutes (MIT, GPL, Apache, AGPL)](https://www.youtube.com/watch?v=SX1VtT2rKs8)

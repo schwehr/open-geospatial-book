@@ -1,0 +1,97 @@
+project:
+  type: book
+  output-dir: _book
+
+book:
+  title: "The Open Geospatial Stack Handbook: PROJ, GEOS, and GDAL"
+  subtitle: "Theory, Engineering, Format Selection, Contributing, and Maintaining Across OSGeo/PROJ, libgeos/geos, and OSGeo/gdal"
+  author: "Kurt Schwehr"
+  date: "2026-12-22"
+  output-file: "open-geospatial-stack-handbook"
+  repo-url: "https://github.com/schwehr/gdal-which-format"
+  downloads: [pdf]
+  chapters:
+    - index.qmd
+    - part: "Part I: Orientation & Theoretical Foundations [Beginner to Advanced]"
+      chapters:
+        - chapters/foundations/01-stack-overview-and-mental-models.qmd
+        - chapters/foundations/02-math-linear-algebra-and-numerical-computing.qmd
+        - chapters/foundations/03-geodesy-earth-models-and-cartography.qmd
+        - chapters/foundations/04-computational-geometry-and-signal-theory.qmd
+    - part: "Part II: PROJ -- Geodesy, CRS Theory & Engineering [Beginner to Expert]"
+      chapters:
+        - chapters/proj/01-proj-user-guide-cli-and-workflows.qmd
+        - chapters/proj/02-proj-internals-api-and-contributing.qmd
+        - chapters/proj/03-proj-maintainer-governance-and-geodetic-data.qmd
+    - part: "Part III: GEOS -- Computational Geometry, Topology & Robustness [Beginner to Expert]"
+      chapters:
+        - chapters/geos/01-geos-user-guide-operations-and-robustness.qmd
+        - chapters/geos/02-geos-architecture-algorithms-and-contributing.qmd
+        - chapters/geos/03-geos-maintainer-jts-sync-abi-and-releases.qmd
+    - part: "Part IV: GDAL -- Architecture, CLI, APIs, Contributing & Maintaining [Beginner to Expert]"
+      chapters:
+        - chapters/gdal/01-gdal-user-guide-cli-and-workflows.qmd
+        - chapters/gdal/02-gdal-architecture-core-subsystems-and-internals.qmd
+        - chapters/gdal/03-gdal-contributing-testing-and-fuzzing.qmd
+        - chapters/gdal/04-gdal-maintainer-governance-abi-and-releases.qmd
+    - part: "Part V: GDAL Format Selection -- Methodology, Metrics & Empirical Evidence [Beginner to Advanced]"
+      chapters:
+        - chapters/formats/01-introduction-and-policy.qmd
+        - chapters/formats/02-evaluation-metrics.qmd
+        - chapters/formats/03-autotest2-quality.qmd
+        - chapters/formats/04-dependencies-and-licenses.qmd
+    - part: "Part VI: GDAL Format Selection -- Raster Drivers (All 160 Drivers) [Intermediate to Advanced]"
+      chapters:
+        - chapters/formats/05-raster-cloud-modern.qmd
+        - chapters/formats/06-raster-codecs-wavelets.qmd
+        - chapters/formats/07-raster-scientific-legacy.qmd
+        - chapters/formats/08-raster-complete-catalog.qmd
+    - part: "Part VII: GDAL Format Selection -- Vector Drivers, Rankings & Conclusion [Beginner to Advanced]"
+      chapters:
+        - chapters/formats/09-vector-modern-cloud.qmd
+        - chapters/formats/10-vector-legacy-proprietary.qmd
+        - chapters/formats/11-vector-complete-catalog.qmd
+        - chapters/formats/12-rankings-and-dual-mode.qmd
+        - chapters/formats/13-conclusion.qmd
+    - part: "Part VIII: Cross-Stack Engineering, Packaging & Community Stewardship [Intermediate to Expert]"
+      chapters:
+        - chapters/ecosystem/01-end-to-end-stack-integration.qmd
+        - chapters/ecosystem/02-packaging-bindings-and-downstream-ecosystem.qmd
+        - chapters/ecosystem/03-contributing-roadmap-and-maintainer-playbook.qmd
+  appendices:
+    - appendices/app-a-full-score-matrix.qmd
+    - appendices/app-b-option-cheatsheet.qmd
+    - appendices/app-c-reproducibility.qmd
+    - appendices/app-d-bugs-and-errata.qmd
+    - references.qmd
+
+bibliography: references.bib
+link-citations: true
+
+format:
+  html:
+    theme: cosmo
+    css: styles.css
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: false
+    smooth-scroll: true
+  pdf:
+    documentclass: scrbook
+    classoption:
+      - oneside
+      - open=any
+    pdf-engine: pdflatex
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    colorlinks: true
+    link-citations: true
+    fig-pos: "htbp"
+    papersize: letter
+    geometry:
+      - margin=0.65in
+    filters:
+      - filters/pdf-polish.lua
+    include-in-header: pdf-header.tex

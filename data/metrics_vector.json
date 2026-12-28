@@ -1,0 +1,114 @@
+{
+  "version": "1.0",
+  "track": "vector",
+  "count": 55,
+  "scale": {
+    "min": 0,
+    "max": 5,
+    "description": "0 = absent / severely defective / unsupported; 1 = minimal or heavily compromised; 2 = legacy / partial / awkward; 3 = solid / serviceable; 4 = strong / modern; 5 = best-in-class"
+  },
+  "categories": [
+    {"id": "data_model", "name": "Geometry & Data Model Fidelity", "default_weight": 12.0},
+    {"id": "srs_metadata", "name": "Spatial Referencing, Geodesy & Metadata", "default_weight": 10.0},
+    {"id": "storage_encoding", "name": "Storage Efficiency, Encoding & Compression", "default_weight": 12.0},
+    {"id": "indexing_cloud", "name": "Indexing, Cloud-Native & Random Access", "default_weight": 12.0},
+    {"id": "interop_ecosystem", "name": "Interoperability, Standards & Ecosystem", "default_weight": 12.0},
+    {"id": "driver_ergonomics", "name": "GDAL Driver Completeness & Ergonomics", "default_weight": 10.0},
+    {"id": "deps_licensing", "name": "Build, Dependencies & Licensing", "default_weight": 10.0},
+    {"id": "testing_quality", "name": "Empirical Testing & Quality Evidence", "default_weight": 8.0},
+    {"id": "security_resilience", "name": "Security, Robustness & Resilience", "default_weight": 7.0},
+    {"id": "archival_viability", "name": "Long-Term Archival, Viability & Maturity", "default_weight": 7.0}
+  ],
+  "profiles": {
+    "general": {
+      "label": "General-Purpose (Default)",
+      "weights": {"data_model": 12, "srs_metadata": 10, "storage_encoding": 12, "indexing_cloud": 12, "interop_ecosystem": 12, "driver_ergonomics": 10, "deps_licensing": 10, "testing_quality": 8, "security_resilience": 7, "archival_viability": 7}
+    },
+    "cloud_analytics": {
+      "label": "Cloud-Native & Analytics",
+      "weights": {"data_model": 10, "srs_metadata": 6, "storage_encoding": 18, "indexing_cloud": 28, "interop_ecosystem": 12, "driver_ergonomics": 6, "deps_licensing": 6, "testing_quality": 5, "security_resilience": 4, "archival_viability": 5}
+    },
+    "desktop_editing": {
+      "label": "Desktop GIS & Multi-Layer Editing",
+      "weights": {"data_model": 16, "srs_metadata": 12, "storage_encoding": 8, "indexing_cloud": 10, "interop_ecosystem": 14, "driver_ergonomics": 16, "deps_licensing": 8, "testing_quality": 6, "security_resilience": 4, "archival_viability": 6}
+    },
+    "web_api": {
+      "label": "Web Maps, Streaming & APIs",
+      "weights": {"data_model": 6, "srs_metadata": 6, "storage_encoding": 16, "indexing_cloud": 22, "interop_ecosystem": 24, "driver_ergonomics": 6, "deps_licensing": 6, "testing_quality": 4, "security_resilience": 6, "archival_viability": 4}
+    },
+    "archival": {
+      "label": "Long-Term Archival & Preservation",
+      "weights": {"data_model": 14, "srs_metadata": 12, "storage_encoding": 8, "indexing_cloud": 4, "interop_ecosystem": 14, "driver_ergonomics": 4, "deps_licensing": 14, "testing_quality": 6, "security_resilience": 8, "archival_viability": 16}
+    },
+    "enterprise_db": {
+      "label": "Multi-User Enterprise Database",
+      "weights": {"data_model": 16, "srs_metadata": 12, "storage_encoding": 8, "indexing_cloud": 22, "interop_ecosystem": 10, "driver_ergonomics": 10, "deps_licensing": 6, "testing_quality": 5, "security_resilience": 7, "archival_viability": 4}
+    }
+  },
+  "metrics": [
+    {"id": "V01", "category": "data_model", "name": "Simple Features Geometry Breadth", "source": "GDAL docs / spec", "rubric": "0=non-spatial/tabular only; 1=points only; 2=points+lines or no holes; 3=Point/Line/Polygon basic; 4=all single+multi types; 5=full Simple Features incl. GeometryCollection & mixed"},
+    {"id": "V02", "category": "data_model", "name": "Advanced Geometries (Z, M, Curves, 3D)", "source": "GDAL DCAP_Z/MEASURED/CURVE_GEOMETRIES", "rubric": "0=2D planar only; 1=partial Z; 2=Z only; 3=Z + M; 4=Z + M + Curves/Arcs; 5=Z + M + Curves + Polyhedral/TIN/3D solids"},
+    {"id": "V03", "category": "data_model", "name": "Coordinate Precision & Float64 Fidelity", "source": "GDAL DCAP_HONOR_GEOM_COORDINATE_PRECISION", "rubric": "0=quantized/integer lossy tile coords; 1=float32 or coarse text truncation; 2=fixed decimal defaults; 3=float64 without explicit precision metadata; 4=full IEEE-754 float64; 5=float64 + explicit coordinate precision/quantization metadata"},
+    {"id": "V04", "category": "data_model", "name": "Attribute Data-Type Richness", "source": "GDAL DMD_CREATIONFIELDDATATYPES", "rubric": "0=no attributes or string-only; 1=string+num basic (e.g. truncated DBF); 2=Int/Real/String; 3=adds Date/DateTime/Int64; 4=adds Binary/Bool/List; 5=full rich types incl. Decimal/JSON/Lists/Nested/Binary/UUID"},
+    {"id": "V05", "category": "data_model", "name": "Constraints, Nulls & Field Domains", "source": "GDAL DCAP_NOTNULL/UNIQUE/DEFAULT/FIELD_DOMAINS", "rubric": "0=no nulls or constraints; 1=nullable only; 2=NOT NULL or basic widths; 3=NOT NULL + DEFAULT; 4=adds UNIQUE + field domains/subtypes; 5=full relational constraints, CHECK, FK, and coded/range domains"},
+    {"id": "V06", "category": "data_model", "name": "Multi-Layer, Multi-Geom & Relationships", "source": "GDAL DCAP_MULTIPLE_VECTOR_LAYERS / RELATIONSHIPS / NONSPATIAL", "rubric": "0=single fixed layer; 1=single layer per file only; 2=multi-file folder layers; 3=multiple layers in one dataset; 4=multiple layers + non-spatial tables; 5=multi-layer + non-spatial + multi-geom columns + DCAP_RELATIONSHIPS"},
+
+    {"id": "V07", "category": "srs_metadata", "name": "CRS / SRS Fidelity", "source": "GDAL docs / spec", "rubric": "0=no CRS; 1=Web Mercator/WGS84 hardcoded only (no override); 2=sidecar .prj only; 3=EPSG code only; 4=full WKT1/EPSG; 5=full WKT2 / PROJJSON / custom & vertical CRS"},
+    {"id": "V08", "category": "srs_metadata", "name": "Coordinate Epoch & Dynamic Datum Support", "source": "GDAL DCAP_COORDINATE_EPOCH", "rubric": "0=none; 1=implicit datum; 2=metadata note only; 3=vertical CRS only; 4=compound 3D CRS; 5=native DCAP_COORDINATE_EPOCH support"},
+    {"id": "V09", "category": "srs_metadata", "name": "Feature Styles & Symbology Persistence", "source": "GDAL DCAP_FEATURE_STYLES", "rubric": "0=none; 1=ad-hoc string tag; 2=basic color/name; 3=partial OGR style strings; 4=rich layer styling/CAD symbology; 5=full DCAP_FEATURE_STYLES or native embedded cartography"},
+    {"id": "V10", "category": "srs_metadata", "name": "Dataset/Layer Metadata & Provenance", "source": "GDAL docs", "rubric": "0=none; 1=filename/sidecar only; 2=basic layer description; 3=dataset key-value metadata; 4=rich layer + field aliases/descriptions/comments; 5=standardized ISO/OGC/GeoParquet/GPKG provenance metadata"},
+    {"id": "V11", "category": "srs_metadata", "name": "Schema Clarity & Evolution Safety", "source": "Format spec", "rubric": "0=fragile fixed 10-char schema; 1=schema-less inconsistent inference; 2=rigid schema hard to migrate; 3=explicit schema with limited alter; 4=explicit typed schema with clean alter/add; 5=strict typed schema + versioned evolution/nested structs"},
+    {"id": "V12", "category": "srs_metadata", "name": "Topology & Spatial Integrity", "source": "Format spec", "rubric": "0=no guarantees (spaghetti); 1=implicit tile clipping; 2=simple winding conventions; 3=valid Simple Features convention; 4=optional topology rules/checks; 5=explicit arc-node topology or enforced DB geometry checks"},
+
+    {"id": "V13", "category": "storage_encoding", "name": "Serialization Compactness", "source": "Format encoding", "rubric": "0=very verbose XML/GML/text; 1=verbose JSON/CSV; 2=compact text/polyline; 3=uncompressed binary; 4=efficient binary (WKB/FlatBuffers/PBF); 5=columnar binary with dictionary/delta/RLE encoding"},
+    {"id": "V14", "category": "storage_encoding", "name": "Compression Codec Support", "source": "Creation options / spec", "rubric": "0=none; 1=external zip only (.kmz/.zip); 2=single legacy codec (GZIP/DEFLATE); 3=multiple classic codecs; 4=ZSTD/Brotli/Snappy optional; 5=per-column modern codecs (ZSTD, LZ4, Brotli, dictionary, RLE)"},
+    {"id": "V15", "category": "storage_encoding", "name": "Columnar & Analytical Query Efficiency", "source": "Format architecture", "rubric": "0=row-wise text scan; 1=row-wise binary scan; 2=indexed row store; 3=SQL B-tree row store; 4=hybrid vectorized/Arrow support; 5=native columnar with projection, predicate & row-group stats pushdown"},
+    {"id": "V16", "category": "storage_encoding", "name": "File-Size & Feature-Count Scalability", "source": "Format spec", "rubric": "0=<10 MB browser/API limit; 1=<100 MB practical; 2=<=2 GB limit (e.g. SHP/DBF); 3=tens of GB; 4=multi-TB single DB/file; 5=petabyte-scale partitioned lakehouse/object store"},
+    {"id": "V17", "category": "storage_encoding", "name": "Single-File Cleanliness", "source": "Format spec", "rubric": "0=5+ mandatory/optional sidecars; 1=3-4 sidecar files; 2=pair of files; 3=directory bundle (.gdb); 4=single file + optional WAL/index; 5=single self-contained portable file (or clean Hive-partitioned Parquet)"},
+    {"id": "V18", "category": "storage_encoding", "name": "Human Readability & Git Diffability", "source": "Format encoding", "rubric": "0=opaque proprietary binary; 1=opaque open binary; 2=binary with good text dumpers; 3=compact structured text/JSON; 4=clean line-delimited JSON/CSV (great diffs); 5=canonical human-readable & diff-friendly text (GeoJSONSeq/CSV/GMT)"},
+
+    {"id": "V19", "category": "indexing_cloud", "name": "Built-In Spatial Index Quality", "source": "GDAL DCAP_FAST_SPATIAL_FILTER / spec", "rubric": "0=no spatial index; 1=external optional index (.qix/.spx); 2=simple grid/tile bbox; 3=standard R-tree/quadtree; 4=packed Hilbert R-tree / covering bbox cols; 5=enterprise GiST/SP-GiST/Hilbert-sorted row-group & R-tree"},
+    {"id": "V20", "category": "indexing_cloud", "name": "Fast Extent & Feature Count", "source": "GDAL DCAP_FAST_GET_EXTENT / FAST_FEATURE_COUNT", "rubric": "0=full scan for both; 1=metadata hint unreliable; 2=fast count OR extent only; 3=fast extent + slow count; 4=fast count + extent via header/stats; 5=O(1) authoritative extent + feature count"},
+    {"id": "V21", "category": "indexing_cloud", "name": "HTTP Range-Request & Cloud Efficiency", "source": "Format architecture", "rubric": "0=full download required; 1=streaming line-by-line only; 2=poor random HTTP seeking; 3=moderate SQLite/VSI range reads; 4=purpose-built range requests (FlatGeobuf/GeoParquet v1.0); 5=best-in-class cloud range reads (GeoParquet bbox/PMTiles/FGB)"},
+    {"id": "V22", "category": "indexing_cloud", "name": "GDAL Virtual I/O (/vsi*) Support", "source": "GDAL DCAP_VIRTUALIO", "rubric": "0=no VSI (network/DB daemon only); 1=partial /vsimem; 2=limited read-only VSI; 3=VSI read works; 4=full DCAP_VIRTUALIO read; 5=full DCAP_VIRTUALIO read+write+range coalescing"},
+    {"id": "V23", "category": "indexing_cloud", "name": "Attribute Filtering & SQL Pushdown", "source": "GDAL DCAP_ATTRIBUTE_FILTER / SQL", "rubric": "0=none; 1=client-side scan only; 2=basic filter; 3=OGR SQL/simple WHERE; 4=native SQLite/DuckDB/server WHERE pushdown; 5=full SQL engine with joins, CTEs, window & spatial functions"},
+    {"id": "V24", "category": "indexing_cloud", "name": "Streaming & Zero-Copy Arrow Support", "source": "GDAL Arrow stream / sequential", "rubric": "0=must load all in RAM; 1=slow DOM parse; 2=basic sequential cursor; 3=fast streaming read/write; 4=GDAL Arrow stream or vectorized batches; 5=native zero-copy GeoArrow/Arrow C Data Interface"},
+    {"id": "V25", "category": "indexing_cloud", "name": "Multi-User Concurrency & ACID Transactions", "source": "GDAL DCAP_TRANSACTIONS / UPSERT", "rubric": "0=read-only / no safe concurrent access; 1=single writer corrupts under concurrency; 2=file locking single-writer; 3=transactions on single-user file; 4=ACID WAL transactions + upsert; 5=full multi-user MVCC, ACID, upsert, roles & replication"},
+
+    {"id": "V26", "category": "interop_ecosystem", "name": "Open Formal Specification & Governance", "source": "Standards bodies", "rubric": "0=undocumented closed binary; 1=NDA/EULA proprietary spec; 2=single-vendor public spec; 3=community open spec; 4=foundation/consortium spec (Apache/Cloud-Native Geo); 5=OGC/ISO/IETF open standard"},
+    {"id": "V27", "category": "interop_ecosystem", "name": "Broad Desktop GIS Software Support", "source": "Ecosystem", "rubric": "0=GDAL only / niche; 1=1-2 specialist tools; 2=legacy GIS tools only; 3=QGIS partial or ArcGIS plugin; 4=QGIS + ArcGIS + GRASS/FME; 5=universal support across QGIS, ArcGIS, FME, DuckDB, PostGIS"},
+    {"id": "V28", "category": "interop_ecosystem", "name": "Programming & Data-Science Ecosystem", "source": "Ecosystem", "rubric": "0=GDAL C/C++ only; 1=niche single-lang lib; 2=via GDAL bindings only; 3=good Python geopandas/R sf; 4=native multi-lang + DuckDB/Polars; 5=first-class native support across Python, DuckDB, Spark, Sedona, R, Rust, JS, Go"},
+    {"id": "V29", "category": "interop_ecosystem", "name": "Web Browser, API & Map-Tile Readiness", "source": "Ecosystem", "rubric": "0=server/desktop only; 1=needs conversion; 2=heavy WASM lib; 3=JS parser exists; 4=great web streaming (FlatGeobuf/OAPIF/GeoJSONSeq); 5=native web standard (GeoJSON, MVT, PMTiles)"},
+    {"id": "V30", "category": "interop_ecosystem", "name": "Domain-Standard Alignment", "source": "Standards", "rubric": "0=ad-hoc legacy; 1=vendor internal; 2=single country/agency; 3=regional/sector spec; 4=international domain standard (S-57, OSM, GTFS, GPX, KML, INSPIRE); 5=canonical cross-domain geospatial standard"},
+    {"id": "V31", "category": "interop_ecosystem", "name": "Zero Vendor Lock-In & Portability", "source": "License / spec", "rubric": "0=locked to proprietary cloud/SDK; 1=proprietary write/license lock-in; 2=vendor dialect breaks round-trip; 3=mostly open minor quirks; 4=open ecosystem minor extensions; 5=completely vendor-neutral & freely convertible"},
+
+    {"id": "V32", "category": "driver_ergonomics", "name": "Full CRUD & Schema-Editing Support", "source": "GDAL DCAP_CREATE/DELETE/ALTER/RANDOM_WRITE", "rubric": "0=read-only / remote query only; 1=read-only file; 2=Create + SequentialWrite only; 3=Create + DeleteFeature/Update; 4=Create + Update + Add/Delete fields & layers; 5=full CRUD + AlterField + RenameLayer + Upsert"},
+    {"id": "V33", "category": "driver_ergonomics", "name": "Dataset, Layer & Open Option Richness", "source": "GDAL option lists", "rubric": "0=no options; 1=1-2 options; 2=3-5 options; 3=6-12 options; 4=13-24 options; 5=25+ expressive typed options or clean minimal spec needing few knobs"},
+    {"id": "V34", "category": "driver_ergonomics", "name": "Quality & Safety of Default Settings", "source": "GDAL docs / runtime", "rubric": "0=dangerous/corrupting defaults; 1=lossy encoding/truncation defaults (e.g. non-UTF8); 2=missing spatial index / poor defaults; 3=reasonable defaults needing tuning; 4=good modern defaults; 5=safe, UTF-8, indexed, fast defaults out of the box"},
+    {"id": "V35", "category": "driver_ergonomics", "name": "Error Reporting & No-Silent-Truncation", "source": "GDAL docs / autotest2", "rubric": "0=silent field/string/geometry truncation or crash; 1=frequent silent lossy coercion; 2=warns while dropping data; 3=standard CPLError; 4=strict checks + clear messages; 5=rigorous schema/type validation with zero silent loss"},
+    {"id": "V36", "category": "driver_ergonomics", "name": "Official GDAL Documentation Quality", "source": "gdal.org HTML docs", "rubric": "0=missing/stub; 1=brief summary; 2=sparse options; 3=solid option docs + build notes; 4=detailed options + SQL + examples; 5=exemplary docs with performance, cloud & edge-case guides"},
+    {"id": "V37", "category": "driver_ergonomics", "name": "Format Identification (Identify) Reliability", "source": "GDAL docs / probing", "rubric": "0=ambiguous collisions (XML/text/DB); 1=weak heuristic/extension only; 2=sensitive to prefix/encoding; 3=good extension + header probe; 4=strong magic bytes / application_id; 5=unambiguous standardized binary magic/schema"},
+
+    {"id": "V38", "category": "deps_licensing", "name": "Standard Distribution Availability", "source": "Local GDAL 3.13.2 + conda/Debian", "rubric": "0=rare/commercial SDK only; 1=manual build with proprietary deps; 2=optional plugin often missing; 3=conda-forge common, spotty distro; 4=widely packaged; 5=built-in by default everywhere"},
+    {"id": "V39", "category": "deps_licensing", "name": "License Freedom (SPDX / OSI)", "source": "Upstream license docs", "rubric": "0=proprietary paid commercial SDK; 1=proprietary free-read/restricted EULA; 2=AGPL/AGL/BSL/source-available; 3=GPL/LGPL copyleft; 4=MPL / weak copyleft; 5=permissive MIT/BSD/Apache/Public Domain"},
+    {"id": "V40", "category": "deps_licensing", "name": "Dependency Minimalism", "source": "GDAL build requirements", "rubric": "0=proprietary SDK + heavy server/JVM; 1=large external DB/C++ stack; 2=several heavy libs (Arrow/Boost/Xerces); 3=2-3 moderate libs; 4=1 lean lib (sqlite3/libpq/libcurl); 5=zero external dependencies (built-in)"},
+    {"id": "V41", "category": "deps_licensing", "name": "Dependency Maintenance Health & Bus Factor", "source": "Upstream project state", "rubric": "0=abandoned/archived/EOL; 1=unmaintained legacy; 2=slow maintenance/single author; 3=steady maintenance; 4=active team & releases; 5=well-funded multi-org flagship project"},
+    {"id": "V42", "category": "deps_licensing", "name": "Cross-Platform Portability & Build Simplicity", "source": "Build requirements", "rubric": "0=Windows-only or defunct arch; 1=painful OS-specific SDK/ODBC; 2=complex C++ build chain; 3=standard CMake package; 4=clean incl. ARM64/static; 5=pure portable incl. WASM & ARM64"},
+    {"id": "V43", "category": "deps_licensing", "name": "Runtime Binary Footprint & Memory Overhead", "source": "Dependency profile", "rubric": "0=heavy DB server/JVM/100+ MB; 1=40-100 MB (e.g. Arrow full); 2=15-40 MB; 3=5-15 MB; 4=1-5 MB (SQLite/libpq); 5=<1 MB minimal"},
+
+    {"id": "V44", "category": "testing_quality", "name": "Unit & Integration Test Depth (gdal-autotest2)", "source": "gdal-autotest2 inventory", "rubric": "0=no tests in gdal-autotest2; 1=minimal stub (<100 LOC); 2=smoke tests (100-500 LOC); 3=moderate suite (500-2000 LOC); 4=deep suite (2000-8000 LOC); 5=exhaustive Python+C++ suite (>8000 LOC, 1000+ asserts)"},
+    {"id": "V45", "category": "testing_quality", "name": "Fuzzing Coverage (gdal-autotest2 / OSS-Fuzz)", "source": "gdal-autotest2 fuzzers", "rubric": "0=no fuzzer known; 1=indirect only; 2=limited targeted test; 3=upstream GDAL fuzzer only; 4=dedicated fuzzer in gdal-autotest2; 5=dedicated fuzzer(s) in gdal-autotest2 + mature OSS-Fuzz"},
+    {"id": "V46", "category": "testing_quality", "name": "Absence of Leak/Crash/Corruption Caveats", "source": "gdal-autotest2 findings", "rubric": "0=documented corruption/crashes/leaks; 1=multiple LeakCheckDisabler/UB caveats; 2=notable bug mentions/fragile fuzz tests; 3=minor historical bug notes; 4=clean tests; 5=clean modern tests under strict sanitizers"},
+    {"id": "V47", "category": "testing_quality", "name": "Deterministic Serialization & Round-Trip", "source": "Format design / autotest2", "rubric": "0=loses topology/data/names on round-trip; 1=inconsistent encoding/field order; 2=minor rounding/type drift; 3=stable read, minor write variance; 4=deterministic within GDAL; 5=bit-stable cross-platform round-trip"},
+
+    {"id": "V48", "category": "security_resilience", "name": "Parser Safety & Attack-Surface Simplicity", "source": "Format architecture", "rubric": "0=XXE/XML bombs/scripting/closed binary; 1=huge legacy binary/COM/ODBC parser; 2=complex XML/GML/SQL surface; 3=moderate parser surface; 4=clean bounded format (FlatBuffers/WKB/JSON); 5=minimal memory-safe/Rust-ready parser"},
+    {"id": "V49", "category": "security_resilience", "name": "Corrupt-Input Resilience & Recovery", "source": "Format / driver design", "rubric": "0=total loss on single bad byte/desync; 1=fragile multi-file desync (SHP/DBF); 2=truncation breaks entire file; 3=partial recovery possible; 4=row-group/feature isolation; 5=transactional WAL + integrity verification"},
+    {"id": "V50", "category": "security_resilience", "name": "Checksums & Atomic Write Safety", "source": "Format spec", "rubric": "0=none; 1=manual external hash; 2=temp-file replace pattern only; 3=optional page/stream checksum; 4=WAL atomic commits / DB checksums; 5=mandatory per-page/block checksums + ACID atomic commit"},
+    {"id": "V51", "category": "security_resilience", "name": "Patent & Royalty Freedom", "source": "Standards / patent status", "rubric": "0=active encumbered patents; 1=restrictive proprietary licensing terms; 2=complex/uncertain; 3=RAND terms; 4=generally unencumbered; 5=completely patent-free / open royalty-free"},
+
+    {"id": "V52", "category": "archival_viability", "name": "Long-Term Archival & Preservation Suitability", "source": "LOC / digital preservation", "rubric": "0=proprietary/cloud-only ephemeral; 1=obsolete closed binary; 2=legacy multi-file fragility; 3=acceptable with caveats; 4=strong open archival option; 5=gold-standard preservation format (open, self-contained, ubiquitous)"},
+    {"id": "V53", "category": "archival_viability", "name": "Industry Momentum & Adoption Trajectory", "source": "Current GIS trends (2026)", "rubric": "0=deprecated/removed/dead; 1=steeply declining legacy; 2=niche static; 3=stable mature workhorse; 4=widely growing adoption; 5=dominant / rapidly accelerating modern standard"},
+    {"id": "V54", "category": "archival_viability", "name": "Inspection, Validation & CLI Tooling", "source": "Ecosystem tools", "rubric": "0=none; 1=vendor GUI only; 2=ogrinfo only; 3=basic validators/scripts; 4=rich CLI tools (sqlite3/jq/tippecanoe); 5=ecosystem CLIs (duckdb, parquet-tools, jq, sqlite3, pmtiles, gpq, ogrinfo)"},
+    {"id": "V55", "category": "archival_viability", "name": "Dual-Mode Raster+Vector Packaging", "source": "GDAL DCAP_RASTER + DCAP_VECTOR", "rubric": "0=vector only; 1=sidecar pairing only; 2=limited embedded rasters; 3=embeds tiles/overlays read-only; 4=multi-model container (basic R+V); 5=first-class unified raster+vector container (e.g. GPKG, TileDB, netCDF/PDF)"}
+  ]
+}

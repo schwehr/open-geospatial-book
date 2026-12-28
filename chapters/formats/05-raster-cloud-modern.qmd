@@ -1,0 +1,94 @@
+# Raster Deep Dive: Cloud-Native & Modern Workhorses {#sec-raster-cloud}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Advanced | **Perspectives:** User / Contributor | **Scope:** `COG`, `GTiff`, `Zarr`, `GPKG`, `netCDF`, `VRT`, `GTI`, `STACIT`, `TileDB`
+:::
+
+A tiny group of modern, open, permissively licensed raster formats handles **over 90% of contemporary Earth observation, mapping, elevation, and scientific array workloads**. This chapter examines their architecture, trade-offs, and exact recommended GDAL 3.13 options.
+
+## `COG` (#1, 87.46, Tier S) — Cloud Optimized GeoTIFF
+
+**Cloud Optimized GeoTIFF (`COG`)** is simply a valid GeoTIFF whose **IFD headers and multi-resolution overviews are laid out deterministically at the front of the file** with internal tiling [@ogc_cog]. That single layout guarantee turns any plain HTTP server, S3 bucket, or GCS bucket into a random-access tile server without deploying GeoServer or MapServer.
+
+- **Strengths:** OGC standard 1.0; universal GIS/Python/JS support (`QGIS`, `ArcGIS Pro`, `rasterio`, `geotiff.js`, `TiTiler`); supports `ZSTD`, `DEFLATE`, `LERC` (with strict `MAX_Z_ERROR`), `JPEG`, `WEBP`, and `JPEGXL`; BigTIFF (`>4 GB`) ready; sparse empty tiles.
+- **Weakness:** Immutable/batch write (`CreateCopy()` only — no in-place pixel edits); 2D/multi-band model rather than native labeled 4D+ N-D arrays (use `Zarr` for climate cubes); no built-in per-tile CRC32 checksum.
+- **Recommended GDAL 3.13 Options:**
+  - General / Scientific Lossless: `COMPRESS=ZSTD`, `PREDICTOR=YES`, `LEVEL=9`, `BLOCKSIZE=512`, `OVERVIEWS=AUTO`, `OVERVIEW_RESAMPLING=AVERAGE`, `SPARSE_OK=TRUE`, `BIGTIFF=IF_SAFER`, `NUM_THREADS=ALL_CPUS`.
+  - Maximum Legacy Compatibility: swap `COMPRESS=DEFLATE` (older `libtiff` readers lack ZSTD).
+  - Elevation / Float DEM (near-lossless): `COMPRESS=LERC`, `MAX_Z_ERROR=0.01` (calibrate to vertical accuracy budget!).
+  - Visual RGB Basemap: `COMPRESS=WEBP` (or `JPEG`), `QUALITY=85`, `ADD_ALPHA=YES`.
+
+## `GTiff` (#2, 85.31, Tier S) — GeoTIFF
+
+`GTiff` is the writable, mutable sibling of `COG` [@ogc_geotiff]. Choose `GTiff` during **processing, in-place updating, or desktop editing**, then publish final deliverables with `-of COG`.
+
+::: {.callout-warning}
+**Classic GDAL Footgun (`R34 = 2`):** By default, `GTiff` creates **uncompressed, strip-layout** files without overviews or `BIGTIFF=IF_SAFER`. Never leave `GTiff` options at their defaults for production rasters!
+:::
+
+- **Recommended Options:** `TILED=YES`, `BLOCKXSIZE=512`, `BLOCKYSIZE=512`, `COMPRESS=ZSTD`, `PREDICTOR=2` (integer) or `3` (float), `ZSTD_LEVEL=9`, `BIGTIFF=IF_SAFER`, `NUM_THREADS=ALL_CPUS`, `SPARSE_OK=TRUE`. For RGB display add `INTERLEAVE=PIXEL` (or `PHOTOMETRIC=YCBCR` with `COMPRESS=JPEG`).
+
+## `Zarr` (#3, 84.02, Tier S) — Cloud-Native N-D Arrays
+
+**Zarr** stores labeled, chunked, compressed N-dimensional arrays as self-describing metadata JSON plus independent compressed chunk objects [@zarr_spec]. **Zarr v3** adds **sharding** — packing thousands of logical inner chunks into single larger object-store files — eliminating the S3 small-object explosion that plagued Zarr v2.
+
+- **Strengths:** Native `DCAP_MULTIDIM_RASTER=YES`; petabyte scalability; lock-free parallel distributed writes (`Dask`, `xarray`, `TensorStore`, `GDAL`); modern compressors (`ZSTD`, `BLOSC` + bitshuffle, `LZ4`); built-in `crc32c` integrity codec in v3; growing browser support (`zarrita`).
+- **Weakness:** Smaller desktop GIS footprint than GeoTIFF (though QGIS and GDAL 3.13 support it well); thousands of files if you forget sharding or consolidated metadata.
+- **Recommended Options:** `FORMAT=ZARR_V3` (or `ZARR_V2` for older readers), `COMPRESS=ZSTD` (or `BLOSC` with bitshuffle for floats), `CONSOLIDATED_METADATA=YES`, 1–10 MB compressed chunks aligned to dominant query axes, `DIMENSION_SEPARATOR=/`.
+
+## `GPKG` (#4, 77.88, Tier A) & `MBTiles` (#30, 61.19, Tier B)
+
+**GeoPackage (`GPKG`)** packs raster tile pyramids, vector layers, and attributes into a single Public-Domain SQLite file [@ogc_gpkg]. It dominates disconnected mobile/field GIS and unified project deliverables — but its default raster tiles are 8-bit `PNG`/`JPEG`/`WEBP` imagery (use the gridded coverage extension for Float32/Int16 DEMs, or just ship `COG` for raw scientific bands). `MBTiles` is a simpler Web-Mercator-only (`EPSG:3857`) tile cache; prefer `PMTiles` or `COG` for cloud hosting.
+
+## `netCDF` (#5, 76.71, Tier A)
+
+The gold standard for **single-file, CF-compliant climate, ocean, and atmospheric archives** [@cf_conventions]. Built on HDF5 (`netCDF-4`), it offers chunking, `DEFLATE`+`SHUFFLE`, `FLETCHER32` checksums, and universal scientific tooling (`xarray`, `ncdump`, `CDO`, `NCO`). Weaknesses: poor native HTTP range-read performance (mitigated via **VirtualiZarr / Kerchunk** reference manifests!) and heavier dependency stack than `Zarr`. Always pick `FORMAT=NC4`, `COMPRESS=DEFLATE`, `ZLEVEL=4-6`, `SHUFFLE=YES`, `FLETCHER32=YES`.
+
+## Virtual Mosaics: `VRT` (#6, 73.49), `GTI` (#13, 65.63), `STACIT` (#10, 66.90), `STACTA` (#12, 65.90)
+
+- **`VRT`:** Zero-copy XML mosaics, band stacks, and warped pipelines. Ideal up to a few thousand tiles. **Security note:** untrusted VRTs can invoke Python pixel functions or SQLite expressions — lock down untrusted inputs with `GDAL_VRT_ENABLE_PYTHON=NO`.
+- **`GTI` (GDAL Raster Tile Index):** Use instead of `VRT` for **10,000 to millions of tiles** — stores footprints in a spatially indexed vector table (`GeoParquet`, `FlatGeobuf`, or `GPKG`) rather than a giant XML file!
+- **`STACIT` / `STACTA`:** Read Spatio-Temporal Asset Catalog JSON collections directly as virtual mosaics or tiled assets.
+
+## Other Modern Options: `TileDB`, `MRF`, `LIBERTIFF`, `MEM`, `GDALG`
+
+- **`TileDB` (#7, 71.48, Tier A):** MIT-licensed dense/sparse array engine with native cloud storage, time-travel versioning, and strong multi-threaded I/O, balanced against a heavy C++ build footprint and smaller desktop GIS adoption.
+- **`MRF` (#9, 67.33, Tier B):** NASA JPL's Meta Raster Format (`.mrf/.idx/.ppg`) — great `LERC` + cloud range support inside NASA GIBS/Esri workflows; three-file layout makes it less ergonomic than single-file `COG`.
+- **`LIBERTIFF` (#18, 63.19, Tier B):** Minimalist, MIT-style read-only TIFF/BigTIFF/COG reader with zero external `libtiff` dependency — attractive for tiny, hardened deployments.
+- **`MEM` (#16, 64.04) & `GDALG` (#22, 62.06):** Ephemeral RAM scratch datasets (`MEM`) and serialized streamed GDAL CLI algorithm pipelines (`GDALG`).
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Contribute real-world `COG` vs `Zarr` vs `GTI` HTTP range-request benchmarks (`CPL_VSIL_CURL_NON_CACHED`, `GDAL_HTTP_MULTIRANGE`) on AWS S3, GCS, or Azure Blob Storage.
+- Test and document `Zarr` v3 sharding interoperability across GDAL 3.13, `xarray`, `zarrita`, and QGIS, reporting metadata or CRS edge cases.
+- Share validated `VRT` / `GTI` / `STACIT` recipe templates for large national imagery or elevation collections in `gdal/doc/source/`.
+
+### Contribution Topics for Developers
+
+- Optimize `GTI` and `STACIT` virtual mosaic scheduling, spatial pruning, and overview selection for 100k+ tile catalogs in `OSGeo/gdal`.
+- Improve `COG` driver validation (`validate_cloud_optimized_geotiff.py` / `gdal raster convert --of COG`) and `LERC` + `ZSTD` multi-threaded tile encoding.
+- Expand `Zarr` v3 codec, consolidated metadata, and `CF` CRS convention coverage inside `frmts/zarr/`.
+- Harden `VRT` XML parsing and pixel-function sandboxing (`GDAL_VRT_ENABLE_PYTHON`) with targeted fuzz tests.
+
+## References and Learning Resources
+
+### Primary Sources
+- [OGC Cloud Optimized GeoTIFF Standard 1.0](https://www.ogc.org/standard/cog/)
+- [GDAL COG Driver Documentation](https://gdal.org/en/stable/drivers/raster/cog.html)
+- [GDAL Zarr Driver Documentation](https://gdal.org/en/stable/drivers/raster/zarr.html)
+- [GDAL GTI Driver Documentation](https://gdal.org/en/stable/drivers/raster/gti.html)
+- [Zarr Specification (v2 & v3)](https://zarr-specs.readthedocs.io/)
+
+### Wikipedia
+- [GeoTIFF](https://en.wikipedia.org/wiki/GeoTIFF)
+- [TIFF](https://en.wikipedia.org/wiki/TIFF)
+- [NetCDF](https://en.wikipedia.org/wiki/NetCDF)
+- [Zstandard](https://en.wikipedia.org/wiki/Zstandard)
+
+### YouTube Videos
+- [Writing Cloud Optimized GeoTIFFs (COGs) - Mastering GDAL Tools](https://www.youtube.com/watch?v=vHrT9pKmQgQ)
+- [Validating Cloud-Optimized GeoTIFFs (COGs) - Mastering GDAL Tools](https://www.youtube.com/watch?v=rJ_8na1JY1o)
+- [Building Truly Cloud-Native Raster Workflows – Siddharth Chaudhary](https://www.youtube.com/watch?v=t8PhOLIS53w)
+- [[CNG 2025] Zarr, Icechunk & Xarray for Cloud-Native Geospatial Data](https://www.youtube.com/watch?v=DSxmCWfobqQ)

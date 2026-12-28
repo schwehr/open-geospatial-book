@@ -1,0 +1,82 @@
+# Introduction, Scope & Licensing Policy {#sec-intro}
+
+::: {.chapter-meta}
+**Level:** Beginner to Intermediate | **Perspectives:** User / Contributor / Maintainer | **Scope:** Format-selection methodology, GDAL 3.13 runtime inventory, and licensing boundaries
+:::
+
+GDAL (the Geospatial Data Abstraction Library) exposes more than two hundred raster, vector, and multidimensional drivers behind one unified API [@gdal_docs]. That uniformity is a superpower for *reading* legacy data — and a trap when *choosing* a format to write. Because GDAL makes it equally effortless to write a `COG`, a strip-layout uncompressed `GTiff`, an `AAIGrid`, or an `ESRI Shapefile`, teams routinely pick formats out of habit rather than engineering evidence.
+
+## Why This Evaluation Exists
+
+When teams store terabytes of Earth observation imagery, bathymetry, weather forecasts, or global vector features, format choice governs:
+
+1. **Cloud egress & latency:** Does a 512×512 window fetch 2 HTTP range requests (`COG`, `FlatGeobuf`, `GeoParquet` v1.1) or download a 5 GB blob?
+2. **Numerical & schema integrity:** Do `Float64`, `Int64`, `DateTime`, Unicode UTF-8, `NULL`, `NoData`, vertical CRS, and coordinate epochs survive round-trips intact?
+3. **Supply-chain security & fuzzing:** Does parsing an untrusted file hit a tiny bounded header or a sprawling C++ XML/wavelet/PDF parser?
+4. **Legal freedom & longevity:** Will you still be able to read and write this archive in 2046 without paying commercial SDK royalties or triggering AGPL network-service copyleft?
+
+## Inventory Scope: Local Runtime + Official Index
+
+This book combines two authoritative data sources collected on **2026-12-21**:
+
+| Source | Count | Details |
+|---|---:|---|
+| Local GDAL `3.13.2 "Iowa City"` runtime | 214 drivers | 129 raster-only, 64 vector-only, 18 dual-mode (`DCAP_RASTER=YES` & `DCAP_VECTOR=YES`), 3 GNM/HTTP/other |
+| Official `gdal.org/en/stable/drivers/raster/` | 160 pages | All 143 locally built + 17 optional/external-SDK drivers (`ECW`, `JP2KAK`, `JP2Grok`, `MrSID`, `TileDB`, `KEA`, etc.) |
+| Official `gdal.org/en/stable/drivers/vector/` | 86 pages | All 73 locally built + 13 optional/external-SDK drivers (`Parquet`, `Arrow`, `FileGDB`, `DWG`, `OCI`, `HANA`, etc.) |
+| `schwehr/gdal-autotest2` | 504 source files | 378,097 LOC across Python/C++ tests and 30 dedicated fuzzers (excl. forbidden SDK trees) |
+
+Runtime introspection extracts GDAL's exact `DCAP_*` flags, `DMD_CREATIONDATATYPES`, `DMD_CREATIONFIELDDATATYPES`, `DMD_CREATIONOPTIONLIST`, `DS_LAYER_CREATIONOPTIONLIST`, and `DMD_OPENOPTIONLIST`. Notice that drivers like `BIGGIF`, `HDF4Image`, `HDF5Image`, `NWT_GRC`, `OGR_GMT`, `OGR_PDS`, and `OGR_VRT` are registered locally as sub-drivers or aliases sharing documentation pages with their parent driver; the canonical catalog follows the official `gdal.org` index (160 raster + 86 vector) while noting aliases explicitly.
+
+## Hard Legal & Licensing Boundary: No Source Inspection
+
+::: {.callout-warning}
+**Governance Rule (`AGENTS.md` §2):** Closed-source commercial software and software governed by restrictive, copyleft-network, or source-available licenses such as **AGL/AGPL**, **BSL (Business Source License)**, or **SSPL** MUST NOT have their source code inspected, quoted, or analyzed directly.
+:::
+
+In this project, the following drivers and dependencies are tagged `source_inspection_prohibited: true`:
+
+- **Raster (9 drivers):** `JP2KAK`, `JPIPKAK` (Kakadu commercial SDK), `ECW`, `JP2ECW` (Hexagon proprietary SDK), `MrSID`, `JP2MrSID` (Extensis proprietary SDK), `JP2Grok` (**AGPL-3.0-or-later**), `GeoRaster` (Oracle proprietary client), `MSG` (EUMETSAT restricted wavelet library).
+- **Vector (7 drivers):** `FileGDB` (Esri proprietary SDK — distinct from GDAL's clean-room MIT `OpenFileGDB`!), `DWG`, `DGNv8` (commercial ODA Drawings/Teigha SDK), `OCI` (Oracle Instant Client), `HANA` (proprietary SAP HANA server), `IDB` (IBM Informix DataBlade SDK), `MongoDBv3` (MongoDB server under non-OSI SSPL).
+
+Even inside `schwehr/gdal-autotest2`, `cpp/third_party/kakadu/` is strictly skipped by every inventory script and agent. Only **public documentation**, **driver option metadata**, **Wikipedia**, and **GDAL's own open-source test files** (e.g., `python/gdrivers/jp2kak_test.py` and `cpp/frmts/jp2kak/*_test.cc`) were consulted.
+
+## Ledger & Reproducibility Governance
+
+Two files at the repository root keep human reviewers and AI agents synchronized:
+
+- **`LEDGER.md`**: Append-only JSONL record inside a fenced ` ```jsonl ` block capturing every user prompt, metric decision, license boundary call, and verification milestone.
+- **`AGENTS.md`**: Mandatory operating rules requiring ledger updates, license-boundary compliance, deterministic scoring, citation integrity, and verification gates (`verify_book.py` + `quarto render`).
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Audit your organization's legacy format usage (`Shapefile`, uncompressed strip `GTiff`, `ECW`, `FileGDB`) and publish migration case studies showing measurable cloud-egress or schema gains.
+- Report discrepancies between `gdal --drivers --json` runtime flags (`DCAP_*`) and `gdal.org` driver index pages (such as `MBTiles` vector listing in `OSGeo/gdal#8014`).
+- Propose additional format-selection criteria or licensing edge cases by opening issues in this handbook repository.
+
+### Contribution Topics for Developers
+
+- Extend `scripts/build_dataset.py` to track new drivers, metadata keys (`DCAP_MULTIDIM_RASTER`), and RFC 108+ driver deprecations automatically from upstream `OSGeo/gdal` builds.
+- Contribute clean-room, permissively licensed test fixtures and capability flags for drivers currently lacking local runtime introspection.
+- Audit third-party driver dependencies for transitive copyleft or security regressions and update `data/dependencies.json` with SPDX identifiers.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL 3.13 Documentation](https://gdal.org/en/stable/)
+- [GDAL Driver Metadata Keys (`DCAP_*` / `DMD_*`)](https://gdal.org/en/stable/development/rfc/rfc46_gdal_ogr_unification.html)
+- [Open Source Initiative License List](https://opensource.org/licenses)
+- [schwehr/gdal-autotest2](https://github.com/schwehr/gdal-autotest2)
+
+### Wikipedia
+- [GDAL](https://en.wikipedia.org/wiki/GDAL)
+- [Open-source software](https://en.wikipedia.org/wiki/Open-source_software)
+- [Proprietary software](https://en.wikipedia.org/wiki/Proprietary_software)
+- [Business Source License](https://en.wikipedia.org/wiki/Business_Source_License)
+
+### YouTube Videos
+- [2025 FOSS4G NA | GDAL's New CLI - Dan Baston](https://www.youtube.com/watch?v=caprt4axc1U)
+- [FOSS4GE 2025 | State of GDAL: what's new in 3.10 and 3.11?](https://www.youtube.com/watch?v=InAo7kGhfYo)
+- [GIS File Formats and Good Practice - Hans van der Kwast](https://www.youtube.com/watch?v=kggwFZHXCl4)

@@ -1,0 +1,116 @@
+# Empirical Driver Quality from `gdal-autotest2` {#sec-autotest2}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Advanced | **Perspectives:** Contributor / Maintainer | **Scope:** `schwehr/gdal-autotest2` test suites, fuzzers, sanitizers, and clean-room `JP2KAK` audit
+:::
+
+Marketing claims and format specifications rarely reveal how a GDAL driver behaves when fed truncated bytes, NaN floats, mismatched band sizes, or failing I/O callbacks. To ground our evaluation metrics **`R44`–`R47`** and **`V44`–`V47`** in empirical evidence, we audited **`https://github.com/schwehr/gdal-autotest2`** [@gdal_autotest2] — a comprehensive rewrite and expansion of GDAL's test suites featuring GoogleTest C++ unit tests, Python `unittest` integration suites, and LibFuzzer harnesses.
+
+::: {.callout-note}
+**Strict Compliance Scope:** Our automated analyzer explicitly excluded `cpp/third_party/kakadu` and `.git`. Zero lines of Kakadu SDK source code or any other closed-source/AGPL/BSL implementation were opened or analyzed.
+:::
+
+## Suite-Wide Inventory
+
+| Tree | Files | Lines (LOC) | Test Functions | Assertions | Fuzzers | Skips |
+|---|---:|---:|---:|---:|---:|---:|
+| `python/gdrivers` | 27 | 28,701 | 705 | 3,522 | 0 | 23 |
+| `python/ogr` | 18 | 55,307 | 1,112 | 6,955 | 0 | 51 |
+| `cpp/frmts` | 212 | 138,146 | 1,330 | 22,589 | 15 | 0 |
+| `cpp/ogr` | 241 | 155,513 | 1,881 | 24,529 | 15 | 0 |
+| `cpp/fuzzers` | 6 | 430 | 4 | — | 0 | 0 |
+
+![Empirical Test Depth & Fuzzing Evidence from schwehr/gdal-autotest2](../../figures/fig08_autotest2_coverage.png){fig-alt='Two-panel horizontal bar chart showing top 16 raster and vector drivers by test lines of code and fuzzer presence in gdal-autotest2.'}
+
+*(Note: Python assertion counts reflect total `assert*` calls measured across the suite; exact per-driver counts appear in each driver card in @sec-raster-catalog and @sec-vector-catalog.)*
+
+## Dedicated Fuzzers Found (30 Total)
+
+Coverage-guided fuzzing is one of the strongest signals that a C/C++ parser has survived hostile, malformed input. `gdal-autotest2` ships **15 raster fuzzers** and **15 vector/core fuzzers**:
+
+- **Raster (`cpp/frmts`):** `aaigriddataset_fuzzer.cc`, `grassasciidataset_fuzzer.cc`, `aigrid_fuzzer.cc`, `grib/degrib/inventory_fuzzer.cc`, `gribdataset_fuzzer.cc`, `gtiff_fuzzer.cc`, `hdf4dataset_fuzzer.cc`, `hfadataset_fuzzer.cc`, **`jp2kakdataset_fuzzer.cc`**, `jpgdataset_fuzzer.cc`, `pngdataset_fuzzer.cc`, `rdataset_fuzzer.cc`, `ehdrdataset_fuzzer.cc`, `envidataset_fuzzer.cc`, `srtmhgt_fuzzer.cc`.
+- **Vector & Core (`cpp/ogr`):** `csv_fuzzer.cc`, `geojsondatasource_fuzzer.cc`, `georssdatasource_fuzzer.cc`, `gmldatasource_fuzzer.cc`, `gpxdatasource_fuzzer.cc`, `kmldataset_fuzzer.cc`, `mitabdatasource_fuzzer.cc`, `shapedatasource_fuzzer.cc`, plus 7 core geometry/SRS/GML fuzzers (`gml2ogrgeometry_fuzzer.cc`, `ogrgeometryfactory_wkb_fuzzer.cc`, `ogrgeometryfactory_wkt_fuzzer.cc`, `ogr_srs_esri_fuzzer.cc`, `ogr_srs_proj4_fuzzer.cc`, `ogr_srs_xml_fuzzer.cc`, `ogrspatialreference_srs_fuzzer.cc`).
+
+Notice a striking **coverage asymmetry**: `gdal-autotest2` deeply tests **Kakadu (`jp2kak`)** with 4 C++ files + Python tests + a fuzzer, while containing **zero** dedicated tests for `JP2OpenJPEG`, `FlatGeobuf`, `PMTiles`, `TileDB`, or `PostgreSQL` (the latter requires a live database daemon). Readers should therefore distinguish *"no test in `gdal-autotest2`"* from *"untested in upstream `OSGeo/gdal`."*
+
+## Deep-Dive Case Study: Kakadu (`JP2KAK`) Without Reading SDK Source
+
+Because Kakadu is proprietary commercial software, we evaluated `JP2KAK` strictly from its public `gdal.org` docs and GDAL's own Apache-2.0 test files in `gdal-autotest2`:
+
+| Test File | Lines | Tests | Assertions | Fuzzer |
+|---|---:|---:|---:|:---:|
+| `python/gdrivers/jp2kak_test.py` | 251 | — (unittest methods) | 3 (helper-wrapped) | No |
+| `cpp/frmts/jp2kak/jp2kak_test.cc` | 175 | 4 | 31 | No |
+| `cpp/frmts/jp2kak/jp2kakdrivercore_test.cc` | 192 | 5 | 34 | No |
+| `cpp/frmts/jp2kak/jp2kakdataset_test.cc` | 1,868 | 14 | 339 | No |
+| `cpp/frmts/jp2kak/jp2kakdataset_fuzzer.cc` | 49 | 0 | 0 | **Yes** |
+| **Total (`jp2kak`)** | **2,535** | **23+** | **407** | **1** |
+
+Ten concrete engineering findings emerge directly from those test files:
+
+1. **C++ exceptions mandatory:** `jp2kakdataset_test.cc` documents that builds *must* enable `-fexceptions` because Kakadu core/format APIs throw `kdu_exception` / `JP2KAKException` on error — complicating environments built with `-fno-exceptions`.
+2. **Memory leaks on error paths:** Upstream `catch(...)` blocks referenced at `jp2kakdataset.cpp:721` (malformed `J2K_SUBFILE:`) and `jp2kakdataset.cpp:2534` (invalid Kakadu creation parameter) return without freeing `poRawInput` / `oCodeStream`, forcing the test suite to scope checks with `absl::LeakCheckDisabler`.
+3. **Infinite-loop hazard on persistent read errors:** A custom `FailingReadBand` test helper explicitly fails only the *first* `IRasterIO` call *"without triggering upstream's infinite `while(true)` loop on persistent error"* inside `JP2KAKCreateCopy_WriteTile`.
+4. **No `Create()` implementation:** `Jp2kakTest.CreateFails` explicitly verifies that `driver->Create(...)` fails with `"no create method implemented for this format."` — callers must use `CreateCopy()`.
+5. **Cross-architecture checksum drift:** `jp2kak_test.py` hard-codes *two* sets of expected lossy RGB checksums: `[22001, 21421, 22090]` on x86_64 vs `[22021, 21823, 22165]` on `aarch64`/`arm64`, lowering `JP2KAK`'s determinism score (`R47 = 1`).
+6. **No `Float64` support:** `jp2kakdataset_test.cc` tests that `GDT_Float64` fails in strict mode and warns in non-strict mode.
+7. **Signed 32-bit offset overflow caveat:** Test comments explicitly avoid `neg_off = (-1 << 31)` to prevent signed `kdu_int32` overflow.
+8. **Optional features often disabled:** Both `USE_JPIP` and `JP2KAK_THREADS (>0)` are compiled out in google3 builds; JPIP and HTTP URLs return `FALSE` from `Identify()`.
+9. **Dual-mode metadata flag:** `JP2KAKDriverSetCommonMetadata` sets **both** `DCAP_RASTER=YES` and `DCAP_VECTOR=YES` (to expose embedded GMLJP2 vector/annotation boxes), not full general-purpose vector storage.
+10. **Strict magic-byte identification:** `jp2kakdrivercore_test.cc` confirms exact 12-byte JP2 signature matching regardless of extension, plus JPC marker checks for `.jpc/.j2k/.jp2/.jpx/.j2c/.jhc` and `/vsisubfile/` paths.
+
+## Leak & Bug Markers Across Other Drivers
+
+Automated scanning for `LeakCheckDisabler` and bug/crash/overflow comments across `cpp/frmts` and `cpp/ogr/ogrsf_frmts` highlights where legacy C parsers concentrate risk:
+
+| Test File in `gdal-autotest2` | `LeakCheckDisabler` | Bug/Crash/Overflow Mentions |
+|---|---:|---:|
+| `cpp/frmts/jp2kak/jp2kakdataset_test.cc` | 3 | 2 |
+| `cpp/frmts/grib/g2clib/g2_addfield_test.cc` | 3 | 0 |
+| `cpp/frmts/grib/g2clib/comunpack_test.cc` | 0 | 11 |
+| `cpp/frmts/grib/g2clib/g2_addgrid_test.cc` | 2 | 1 |
+| `cpp/frmts/grib/g2clib/g2_unpack3_test.cc` | 2 | 0 |
+| `cpp/frmts/hdf4/hdf_eos/gdapi_test.cc` | 2 | 0 |
+| `cpp/ogr/ogrsf_frmts/shape/shapedatasource_fuzz_test.cc` | 0 | 10 |
+| `cpp/frmts/grib/gribdataset_fuzz_test.cc` | 0 | 6 |
+| `cpp/frmts/hdf4/hdf4dataset_fuzz_test.cc` | 0 | 6 |
+| `cpp/frmts/raw/ehdrdataset_test.cc` | 0 | 6 |
+| `cpp/frmts/aigrid/aigdataset_test.cc` | 1 | 0 |
+| `cpp/frmts/raw/envidataset_test.cc` | 0 | 5 |
+
+The pattern is unmistakable: **older binary formats (`GRIB`/`g2clib`, `HDF4`/`hdf_eos`, `ESRI Shapefile`, `AIG`, `EHdr`, `ENVI`) and exception-throwing commercial SDK glue (`JP2KAK`) carry disproportionate sanitizer findings**, whereas modern, cleaner specs (`GPKG`, `Zarr`, `Parquet`, `FlatGeobuf`) show fewer structural parser pitfalls.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Contribute small, permissively licensed (CC0/MIT/Public Domain) malformed or edge-case sample files (corrupted headers, odd projections, multi-band NoData) for regression test corpora.
+- Run GDAL tools on unusual real-world archives under Linux/macOS/ARM64 and report checksum differences or silent failures with minimal reproducible steps.
+- Help triage skipped conditional tests in `autotest/` and `gdal-autotest2` by verifying whether optional drivers behave consistently across platforms.
+
+### Contribution Topics for Developers
+
+- Port legacy Python driver tests into fast GoogleTest C++ unit tests or `pytest` fixtures with explicit failure-path assertions (truncated reads, I/O errors, overflow dimensions).
+- Write LibFuzzer targets (`LLVMFuzzerTestOneInput`) in `OSGeo/gdal/fuzzers/` for drivers currently missing from OSS-Fuzz (such as `JP2OpenJPEG` or `FlatGeobuf`).
+- Reproduce and patch `LeakCheckDisabler`-annotated error paths in open-source drivers so `IRasterIO` / `CreateCopy` clean up RAII handles on failure.
+- Add seed corpus files and dictionary tokens (`fuzzers/tests/`) to improve fuzzer branch coverage on binary headers and XML metadata parsers.
+
+## References and Learning Resources
+
+### Primary Sources
+- [schwehr/gdal-autotest2 Repository](https://github.com/schwehr/gdal-autotest2)
+- [GDAL JP2KAK Driver Documentation](https://gdal.org/en/stable/drivers/raster/jp2kak.html)
+- [Google OSS-Fuzz Documentation](https://google.github.io/oss-fuzz/)
+- [Kakadu Software Public Overview](https://kakadusoftware.com/)
+
+### Wikipedia
+- [Fuzzing](https://en.wikipedia.org/wiki/Fuzzing)
+- [JPEG 2000](https://en.wikipedia.org/wiki/JPEG_2000)
+- [Unit testing](https://en.wikipedia.org/wiki/Unit_testing)
+- [Memory leak](https://en.wikipedia.org/wiki/Memory_leak)
+
+### YouTube Videos
+- [Making Fuzzing Part of Your Software Development Lifecycle](https://www.youtube.com/watch?v=eg7SiXr31Qk)
+- [Short Intro to OSS-Fuzz | How to Find and Fix Bugs in Open-Source at Scale](https://www.youtube.com/watch?v=SmH3Ys_k8vA)
+- [A Guide to Fuzz Testing for Open Source Projects](https://www.youtube.com/watch?v=OBxCDsJ-0aM)
+- [Introduction to Fuzzing](https://www.youtube.com/watch?v=-hc6LGA46Bg)

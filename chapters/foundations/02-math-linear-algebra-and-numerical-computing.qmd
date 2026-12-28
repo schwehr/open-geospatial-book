@@ -1,0 +1,219 @@
+# Mathematics, Linear Algebra, and Numerical Computing {#sec-foundations-math}
+
+::: {.chapter-meta}
+**Level:** Beginner to Advanced | **Perspectives:** User / Contributor | **Scope:** Vectors, orientation determinants, 2D affine GeoTransforms, 7/14-parameter Helmert transforms, TPS and RPCs, IEEE 754 precision, Shewchuk/DoubleDouble arithmetic, and integer limits
+:::
+
+Every geospatial computation reduces to linear algebra, polynomial approximation, and finite-precision computer arithmetic. A map reprojection applies a nonlinear coordinate pipeline wrapped around 3D Helmert datum matrices; a raster georeferencing step multiplies pixel coordinates by a 6-element affine GeoTransform; and a polygon overlay tests millions of segment intersections whose correctness depends on a single $2 \times 2$ determinant sign. Understanding the underlying math---and where floating-point and integer limits silently corrupt it---prevents subtle meter-scale shifts, topological crashes, and truncated files.
+
+## 2D/3D Vectors, Matrices, and Orientation Determinants [Beginner]
+
+In GEOS and GDAL, planar points are vectors $\mathbf{p} = (x, y)^T \in \mathbb{R}^2$, while PROJ geocentric ECEF coordinates live in $\mathbb{R}^3$ as $\mathbf{X} = (X, Y, Z)^T$. Given three planar points $\mathbf{p}_1 = (x_1, y_1)$, $\mathbf{p}_2 = (x_2, y_2)$, and $\mathbf{q} = (q_x, q_y)$, the fundamental geometric predicate in computational geometry asks: *as you walk from $\mathbf{p}_1$ to $\mathbf{p}_2$, does $\mathbf{q}$ lie to the left (counter-clockwise, CCW), to the right (clockwise, CW), or collinearly on the line?*
+
+Let $\mathbf{u} = \mathbf{p}_2 - \mathbf{p}_1 = (dx_1, dy_1)$ and $\mathbf{v} = \mathbf{q} - \mathbf{p}_2 = (dx_2, dy_2)$. Their $2 \times 2$ determinant equals twice the signed triangle area:
+
+$$
+\det(\mathbf{u}, \mathbf{v}) = \begin{vmatrix} dx_1 & dy_1 \\ dx_2 & dy_2 \end{vmatrix} = dx_1 \, dy_2 - dy_1 \, dx_2 = 2 \cdot \text{Area}_{\text{signed}}(\mathbf{p}_1, \mathbf{p}_2, \mathbf{q})
+$$
+
+- $\det > 0$: $\mathbf{q}$ lies to the **left** (CCW turn, `CGAlgorithmsDD::LEFT = +1`).
+- $\det < 0$: $\mathbf{q}$ lies to the **right** (CW turn, `CGAlgorithmsDD::RIGHT = -1`).
+- $\det = 0$: $\mathbf{p}_1, \mathbf{p}_2, \mathbf{q}$ are **collinear** (`CGAlgorithmsDD::STRAIGHT = 0`).
+
+In GEOS (`src/algorithm/CGAlgorithmsDD.cpp`), `CGAlgorithmsDD::orientationIndex` computes this determinant to determine segment intersection, polygon ring winding (`GEOSCoordSeq_isCCW`), and point-in-ring orientation. Similarly, summing the shoelace determinant $\frac{1}{2}\sum_{i=0}^{n-1}(x_i y_{i+1} - x_{i+1} y_i)$ around a closed ring yields both the signed planar area and the ring's orientation.
+
+## 2D Affine GeoTransform in GDAL [Beginner]
+
+Raster grids map integer column/row coordinates $(p, l)$---pixel and line indices---to projected or geographic coordinates $(X, Y)$ via GDAL's 6-element **GeoTransform** array `GT[0..5]` (`gcore/gdal_geotransform.h`, `GDALApplyGeoTransform` in `gcore/gdal_misc.cpp`):
+
+$$
+\begin{bmatrix} X \\ Y \end{bmatrix}
+=
+\begin{bmatrix} GT[0] \\ GT[3] \end{bmatrix}
++
+\begin{bmatrix} GT[1] & GT[2] \\ GT[4] & GT[5] \end{bmatrix}
+\begin{bmatrix} p \\ l \end{bmatrix}
+$$
+
+Expanded element-by-element:
+
+$$
+X = GT[0] + p \cdot GT[1] + l \cdot GT[2], \qquad
+Y = GT[3] + p \cdot GT[4] + l \cdot GT[5]
+$$
+
+For a standard north-up, unrotated raster:
+
+- $GT[0], GT[3]$: upper-left $(X, Y)$ origin of pixel $(0, 0)$.
+- $GT[1] > 0$: pixel width (east-west spacing).
+- $GT[5] < 0$: negative pixel height (north-to-south row progression).
+- $GT[2] = GT[4] = 0$: zero rotation and zero shear.
+
+When an image is rotated by angle $\theta$ or sheared, $GT[2]$ and $GT[4]$ become non-zero, turning the linear block into a general $2 \times 2$ invertible matrix $A$.
+
+### `AREA_OR_POINT=Area` vs. `Point` Half-Pixel Shift
+
+A notorious half-pixel pitfall arises from how pixel coordinates $(p, l)$ relate to physical cell geometry (`frmts/gtiff/geotiff.cpp`, clarified in OGC GeoTIFF 1.1 [@ogc_geotiff]; see also `BUG-016` in @sec-app-bugs):
+
+- **`AREA_OR_POINT=Area` (default in GDAL / GeoTIFF `PixelIsArea`):** Each pixel represents a rectangular cell $[p, p+1] \times [l, l+1]$. Coordinate $(0, 0)$ is the **upper-left corner** of pixel $(0, 0)$, and the center of pixel $(p, l)$ lies at $(p + 0.5, l + 0.5)$.
+- **`AREA_OR_POINT=Point` (common in elevation DEMs / GeoTIFF `PixelIsPoint`):** Each pixel represents a point sample at a grid node. In GDAL's `GeoTransform` convention, $(p, l) = (0, 0)$ still addresses the upper-left boundary of the raster space, meaning a point-registered dataset whose sample $(0, 0)$ sits at $(X_0, Y_0)$ has its GeoTransform origin shifted by half a pixel: $GT[0] = X_0 - 0.5 \cdot GT[1]$ and $GT[3] = Y_0 - 0.5 \cdot GT[5]$. Mixing `Area` and `Point` conventions without inspecting `AREA_OR_POINT` shifts elevation models by half a pixel relative to imagery.
+
+### `GDALInvGeoTransform` and `GDALGCPsToGeoTransform`
+
+To map a world coordinate $(X, Y)$ back to continuous raster coordinates $(p, l)$, GDAL's `GDALInvGeoTransform` inverts the $2 \times 2$ affine matrix whenever $\det(A) = GT[1]\,GT[5] - GT[2]\,GT[4] \neq 0$:
+
+$$
+\begin{bmatrix} p \\ l \end{bmatrix}
+=
+\frac{1}{GT[1]\,GT[5] - GT[2]\,GT[4]}
+\begin{bmatrix} GT[5] & -GT[2] \\ -GT[4] & GT[1] \end{bmatrix}
+\begin{bmatrix} X - GT[0] \\ Y - GT[3] \end{bmatrix}
+$$
+
+When a dataset carries Ground Control Points (GCPs) instead of a GeoTransform, `GDALGCPsToGeoTransform` (`gcore/gdal_misc.cpp`) fits the 6 affine coefficients by least squares (normalizing coordinates first for numerical conditioning and honoring `GDAL_GCPS_TO_GEOTRANSFORM_APPROX_OK` / `GDAL_GCPS_TO_GEOTRANSFORM_APPROX_THRESHOLD`, default `0.25` pixels). Notice a subtle Python SWIG documentation quirk recorded as `BUG-012` (`OSGeo/gdal#11259`): in C++, `GDALGCPsToGeoTransform` returns `TRUE`/`FALSE` and writes into `padfGeoTransform`, whereas Python's `gdal.GCPsToGeoTransform(gcps, approx_ok)` returns the 6-tuple directly or `None` on failure.
+
+## 3D and 4D Helmert Transformations [Intermediate]
+
+Converting 3D geocentric Cartesian coordinates $(X, Y, Z)^T$ between two geodetic datums or reference frames requires a **7-parameter Helmert similarity transformation**: three translations $(t_x, t_y, t_z)$, three small rotations $(r_x, r_y, r_z)$, and a scale change $s$ (commonly given in parts per million, $\text{ppm}$, so $\mu = 1 + s \times 10^{-6}$).
+
+In PROJ (`src/transformations/helmert.cpp`), the forward 3D transformation has the form:
+
+$$
+\begin{bmatrix} X_{\text{out}} \\ Y_{\text{out}} \\ Z_{\text{out}} \end{bmatrix}
+=
+\begin{bmatrix} t_x \\ t_y \\ t_z \end{bmatrix}
++
+(1 + s \times 10^{-6}) \, \mathbf{R}(r_x, r_y, r_z)
+\begin{bmatrix} X_{\text{in}} \\ Y_{\text{in}} \\ Z_{\text{in}} \end{bmatrix}
+$$
+
+### Position Vector vs. Coordinate Frame Rotation Sign Convention
+
+One of the most expensive mistakes in geodesy is mixing up the two international rotation sign conventions (`EPSG:1033` / `EPSG:1034` vs. `EPSG:1032` / `EPSG:9607`). As documented in `PROJ/src/transformations/helmert.cpp`:
+
+- **Coordinate Frame Rotation (`+convention=coordinate_frame`, North American NGS/DMA convention):** Rotates the *coordinate axes* counter-clockwise when looking down each positive axis toward the origin. For small angles $(r_x, r_y, r_z)$ in radians:
+  $$
+  \mathbf{R}_{\text{CF}} \approx
+  \begin{bmatrix}
+  1 & +r_z & -r_y \\
+  -r_z & 1 & +r_x \\
+  +r_y & -r_x & 1
+  \end{bmatrix}
+  $$
+- **Position Vector Transformation (`+convention=position_vector`, ITRF / European / IOGP standard):** Rotates the *position vector* itself counter-clockwise relative to fixed axes. Algebraically, this is the transpose $\mathbf{R}_{\text{PV}} = \mathbf{R}_{\text{CF}}^T$, which negates every rotation angle:
+  $$
+  \mathbf{R}_{\text{PV}} \approx
+  \begin{bmatrix}
+  1 & -r_z & +r_y \\
+  +r_z & 1 & -r_x \\
+  -r_y & +r_x & 1
+  \end{bmatrix}
+  $$
+
+Applying published parameters under the wrong convention doubles the rotational error! Near Earth's surface ($R \approx 6.371 \times 10^6\text{ m}$), a $1\text{ arcsecond}$ rotation mismatch creates $\approx 31\text{ m}$ of lateral error, so inverting the sign produces a $\approx 62\text{ m}$ blunder.
+
+### 14-Parameter Kinematic Helmert Transformations
+
+Because tectonic plates move at several centimeters per year, modern terrestrial reference frames (such as `ITRF2014` to `ITRF2020`, or `ITRF` to `NAD83` / `ETRS89`) use a **14-parameter time-dependent Helmert transformation**. Each of the 7 base parameters $P(t_0)$ at reference epoch $t_0$ acquires a linear rate $\dot{P}$ (`+dx`, `+dy`, `+dz`, `+drx`, `+dry`, `+drz`, `+ds`):
+
+$$
+P(t_{\text{obs}}) = P(t_0) + \dot{P} \cdot (t_{\text{obs}} - t_0)
+$$
+
+In `helmert.cpp` (`update_parameters`), PROJ evaluates $P(t_{\text{obs}})$ using the observation epoch `+t_obs` and reference epoch `+t_epoch` before building the rotation matrix.
+
+## Thin Plate Splines (TPS) and Rational Polynomial Coefficients (RPCs) [Advanced]
+
+When neither a 6-parameter affine model nor an analytical map projection captures geometric distortion---for example, scanned historical maps with paper stretch or pushbroom satellite imagery over rugged terrain---GDAL relies on two higher-order mathematical models:
+
+1. **Thin Plate Splines (`alg/gdal_tps.cpp`):** Given $N$ Ground Control Points $(x_i, y_i) \mapsto (u_i, v_i)$, a Thin Plate Spline models each output coordinate as an affine polynomial plus a weighted sum of radial basis kernels $\phi(r) = r^2 \ln(r)$ (where $r = \|\mathbf{x} - \mathbf{x}_i\|_2$):
+   $$
+   f(x, y) = a_0 + a_1 x + a_2 y + \sum_{i=1}^{N} w_i \, r_i^2 \ln(r_i)
+   $$
+   TPS minimizes the bending energy $\iint (f_{xx}^2 + 2 f_{xy}^2 + f_{yy}^2)\,dx\,dy$, guaranteeing exact interpolation at every GCP with smooth transitions between them. However, solving the dense $(N+3) \times (N+3)$ linear system scales as $\mathcal{O}(N^3)$, making TPS unsuitable for thousands of points without subsampling, and extrapolation outside the convex hull of GCPs diverges rapidly.
+2. **Rational Polynomial Coefficients (`alg/gdal_rpc.cpp`):** Commercial optical satellites (WorldView, Pleiades, Planet, SPOT) distribute sensor geometry via a camera-agnostic **Rational Function Model (RFM)**. Ground coordinates $(\phi, \lambda, h)$ are first normalized to $[-1, 1]$ using offsets and scales (`LAT_OFF`/`LAT_SCALE`, `LONG_OFF`/`LONG_SCALE`, `HEIGHT_OFF`/`HEIGHT_SCALE`), producing $(P, L, H)$. Normalized image row and column $(r_n, c_n)$ are then ratios of 20-term cubic polynomials in $(P, L, H)$:
+   $$
+   r_n = \frac{\sum_{i+j+k \le 3} a_{ijk} P^i L^j H^k}{\sum_{i+j+k \le 3} b_{ijk} P^i L^j H^k}, \qquad
+   c_n = \frac{\sum_{i+j+k \le 3} c_{ijk} P^i L^j H^k}{\sum_{i+j+k \le 3} d_{ijk} P^i L^j H^k}
+   $$
+   Because elevation $H$ enters the numerator and denominator directly, orthorectifying RPC imagery requires a DEM (`RPC_DEM` transformer option in GDAL) to solve the terrain-ray intersection iteratively.
+
+## IEEE 754 Floating-Point Precision and Catastrophic Cancellation [Intermediate]
+
+An IEEE 754 binary floating-point number represents values as $(-1)^s \times m \times 2^e$ [@goldberg1991]. Its relative precision depends on the number of bits in the significand:
+
+- **`float32` (binary32):** 1 sign bit, 8 exponent bits, **24-bit significand** (23 explicit + 1 implicit leading bit) $\Rightarrow$ machine epsilon $\epsilon_{32} = 2^{-23} \approx 1.19 \times 10^{-7}$ ($\approx 7.2$ decimal digits).
+- **`float64` (binary64):** 1 sign bit, 11 exponent bits, **53-bit significand** (52 explicit + 1 implicit) $\Rightarrow$ machine epsilon $\epsilon_{64} = 2^{-52} \approx 2.22 \times 10^{-16}$ ($\approx 15.9$ decimal digits).
+
+Because the exponent scales by powers of two, the absolute spacing between adjacent representable numbers---one **Unit in the Last Place (ULP)**---grows linearly with coordinate magnitude $|x|$ (Figure @fig-float-precision-earth).
+
+![IEEE 754 ULP spacing across planetary coordinate magnitudes for `float32` vs. `float64`. Storing projected coordinates in `float32` degrades resolution from centimeters to meters.](../../figures/fig12_float_precision_earth.png){#fig-float-precision-earth}
+
+| Coordinate Domain | Magnitude $|x|$ | `float32` ULP Spacing | `float64` ULP Spacing | Practical Impact |
+|---|---:|---:|---:|---|
+| Local / normalized origin | $100\text{ m}$ | $7.6 \times 10^{-6}\text{ m}$ | $1.4 \times 10^{-14}\text{ m}$ | Sub-millimeter safe in `float32` (e.g., GPU rendering) |
+| UTM Easting | $500{,}000\text{ m}$ ($500\text{ km}$) | $0.03125\text{ m}$ ($3.1\text{ cm}$) | $5.82 \times 10^{-11}\text{ m}$ | Survey/CAD boundaries jitter at 3 cm increments |
+| UTM Northing (mid-lat) | $5{,}000{,}000\text{ m}$ ($5{,}000\text{ km}$) | $0.50\text{ m}$ | $9.31 \times 10^{-10}\text{ m}$ | Half-meter snapping artifacts; invalid polygons |
+| Web Mercator (`EPSG:3857`) | $20{,}037{,}508\text{ m}$ ($2 \times 10^7\text{ m}$) | $2.00\text{ m}$ | $3.73 \times 10^{-9}\text{ m}$ | Building footprints collapse into stair-steps |
+
+### Catastrophic Cancellation and Origin Shifting
+
+Even when coordinates are stored in `float64`, naive arithmetic suffers **catastrophic cancellation** when subtracting two large, nearly equal numbers. Suppose two survey vertices sit at UTM Northing $y_1 = 4{,}180{,}998.880\text{ m}$ and $y_2 = 4{,}180{,}998.881\text{ m}$ ($1\text{ mm}$ apart). If you compute a $2 \times 2$ determinant or quadratic polynomial directly on raw UTM coordinates (or square them in $x^2 + y^2$), intermediate products reach $\sim 1.75 \times 10^{13}$, pushing their ULP to $\sim 2 \times 10^{-3}\text{ m}$ and wiping out lower-order bits.
+
+Shifting coordinates by a local centroid or false-easting origin---for example, subtracting $(500{,}000, 4{,}180{,}000)$ before computing areas, regressions, or GPU vertex buffers---restores all lost significand bits. That is why WebGL/GPU map renderers and numerical solvers translate tile vertices relative to tile-local origins before casting to `float32`, and why PROJ and GDAL (`GDALGCPsToGeoTransform`) normalize coordinates around their mean before solving least-squares systems.
+
+## Exact Predicates: Shewchuk Adaptive Arithmetic and `DoubleDouble` [Advanced]
+
+When a $2 \times 2$ orientation determinant $\det = dx_1 \, dy_2 - dy_1 \, dx_2$ evaluates near zero on nearly collinear segments, `float64` rounding can flip the sign of $\det$, causing a line segment to appear on *both* sides of another segment or breaking planar graph topology.
+
+Computational geometry uses two complementary exact-arithmetic strategies:
+
+1. **Shewchuk Adaptive Floating-Point Expansions [@shewchuk1997]:** Jonathan Shewchuk proved that any sum or product of `float64` values can be represented *without rounding error* as a non-overlapping sequence (expansion) of `float64` components using error-free transformations (`Two-Sum` and `Two-Product` via FMA or Veltkamp splitting). Adaptive predicates evaluate fast `float64` filters with tight error bounds first, escalating to progressively longer expansions only when the result is ambiguous near zero.
+2. **Double-Double (`DD`) Arithmetic in GEOS (`src/math/DD.cpp` and `src/algorithm/CGAlgorithmsDD.cpp`):** GEOS implements a 106-bit significand `DD` type (a `(hi, lo)` pair of `float64` values) ported from JTS. Because subtracting two 53-bit `float64` inputs `p2x - p1x` can lose bits unless kept exact, `CGAlgorithmsDD::orientationIndex` first runs a fast error-bounded filter (`orientationIndexFilter`), and on near-collinear cases promotes the inputs via `DD(p2x) + DD(-p1x)` and evaluates the determinant in 106-bit precision---sufficient to guarantee exact signs for products of differences of 53-bit IEEE 754 doubles (up to 106 bits).
+
+## Integer Overflows: `GIntBig`, 2 GB Shapefile, and Classic TIFF vs. BigTIFF [Intermediate]
+
+Floating-point rounding is only half of the numerical story; **integer width** imposes hard file-size and pixel-index limits across geospatial formats:
+
+- **32-bit Signed Offsets (`2 GiB` limit):** Formats storing signed 32-bit byte offsets cap out at $2^{31} - 1 \approx 2.147\text{ GB}$. Classic **ESRI Shapefile** (`.shp` and `.shx` store 32-bit 16-bit-word offsets, with `.dbf` often practically capped at 2 GB across implementations) fails catastrophically past 2 GB.
+- **32-bit Unsigned Offsets (`4 GiB` limit):** Classic **TIFF / GeoTIFF** uses 32-bit unsigned IFD offsets (`uint32_t`), placing an absolute ceiling at $2^{32} - 1 \approx 4.295\text{ GB}$. Writing an uncompressed global DEM into classic TIFF fails unless `BIGTIFF=YES` (or `BIGTIFF=IF_NEEDED`, GDAL's default in modern `GTiff` creation) switches the file header to 64-bit offsets (`uint64_t`).
+- **64-bit Integer Coordinates and Counts (`GIntBig` in GDAL):** Prior to GDAL 2.0, `long` (32-bit on Windows LLP64!) caused overflows on datasets exceeding $2 \times 10^9$ pixels or FIDs. In `port/cpl_port.h`, GDAL defines `typedef long long GIntBig;` (guaranteed at least 64 bits across Linux, macOS, and Windows) for raster sizes (`nXSize * nYSize` index arithmetic), `VSI` file offsets (`vsi_l_offset`), and OGR Feature IDs (`GIntBig FID`).
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Audit DEM and orthophoto pipelines for `AREA_OR_POINT=Area` vs. `Point` mismatches and contribute clear checklists or test datasets demonstrating the half-pixel shift.
+- Report subtle `float32` quantization artifacts when converting CAD/survey vectors or high-resolution coordinates through GPU pipelines or downsampled GeoTIFFs.
+- Help expand PROJ transformation cookbook examples comparing `+convention=position_vector` vs. `+convention=coordinate_frame` on regional datums.
+- Flag integer-overflow errors or ambiguous error messages when legacy scripts attempt to write $> 4\text{ GB}$ GeoTIFFs without `BIGTIFF` or $> 2\text{ GB}$ Shapefiles.
+
+### Contribution Topics for Developers
+
+- Identify raw `float64` coordinate subtractions or unnormalized least-squares fits in GDAL/GEOS drivers and wrap them with centroid shifting or `DD` predicates where near-collinearity matters.
+- Audit `int` vs. `GIntBig` / `size_t` arithmetic in older GDAL raster drivers when `nXSize * nYSize * nBands` exceeds $2^{31}-1$ pixels.
+- Optimize `CGAlgorithmsDD` and `DD` fast-path filters in GEOS using `std::fma` where hardware FMA is available without breaking cross-platform reproducibility.
+- Improve documentation and SWIG bindings around `GDALGCPsToGeoTransform` (`OSGeo/gdal#11259`) and `GDALWarpOperation` RPC DEM options.
+
+## References and Learning Resources
+
+### Primary Sources
+
+- [Goldberg (1991): What Every Computer Scientist Should Know About Floating-Point Arithmetic](https://dl.acm.org/doi/10.1145/103162.103163) [@goldberg1991]
+- [Shewchuk (1997): Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates](https://link.springer.com/article/10.1007/PL00009321) [@shewchuk1997]
+- [PROJ Helmert Transformation Documentation](https://proj.org/en/stable/operations/transformations/helmert.html) [@proj_docs]
+- [OGC GeoTIFF Standard 1.1 (19-008r4)](https://www.ogc.org/standard/geotiff/) [@ogc_geotiff]
+- [GDAL Data Model & GeoTransform Documentation](https://gdal.org/en/stable/user/raster_data_model.html) [@gdal_docs]
+
+### Wikipedia
+
+- [Affine transformation](https://en.wikipedia.org/wiki/Affine_transformation)
+- [Helmert transformation](https://en.wikipedia.org/wiki/Helmert_transformation)
+- [Floating-point arithmetic](https://en.wikipedia.org/wiki/Floating-point_arithmetic)
+- [IEEE 754](https://en.wikipedia.org/wiki/IEEE_754)
+
+### YouTube Videos
+
+- [IEEE 754 Floating Point Representations and Arithmetic](https://www.youtube.com/watch?v=KWojD9Z_trU)
+- [Floating Point Numbers: IEEE 754 Standard | Single Precision and Double Precision Format](https://www.youtube.com/watch?v=e_J9lXnU_vs)
+- [IEEE 754: Introduction to Floating Point Format](https://www.youtube.com/watch?v=owtK58XiPGo)

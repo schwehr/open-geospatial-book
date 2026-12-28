@@ -1,0 +1,77 @@
+# Conclusion: Top 5 Raster & Top 5 Vector Drivers {#sec-conclusion}
+
+::: {.chapter-meta}
+**Level:** Beginner to Intermediate | **Perspectives:** User / Maintainer | **Scope:** Executive recommendations — Top 5 Raster, Top 5 Vector, Dual-Mode winner, and habits to retire
+:::
+
+After evaluating **160 raster drivers**, **86 vector drivers**, and **15 dual-mode drivers** across **110 explicit metrics**, live GDAL `3.13.2` runtime metadata, **46+ dependency profiles**, strict open-source licensing boundaries, and **378,000+ lines** of `gdal-autotest2` empirical tests and fuzzers, the winning choices for **most real-world use cases** are remarkably clear — and **100% open-source and permissively licensed** (noting GPL-2.0+ only on the optional PostGIS *server* extension).
+
+## Top 5 Overall Raster Drivers
+
+| Rank | Driver | Score & Tier | When to Pick It | Key Default Options to Set |
+|---:|---|---:|---|---|
+| **1** | **`COG`** | **87.46 [S]** | **Default choice for delivering, archiving, and cloud-serving 2D/multi-band rasters.** | `COMPRESS=ZSTD`, `PREDICTOR=YES`, `LEVEL=9`, `BLOCKSIZE=512`, `OVERVIEWS=AUTO`, `SPARSE_OK=TRUE`, `BIGTIFF=IF_SAFER`, `NUM_THREADS=ALL_CPUS` |
+| **2** | **`GTiff`** | **85.31 [S]** | **Best mutable/writable workspace format** for intermediate processing & desktop GIS edits before publishing as `COG`. | `TILED=YES`, `BLOCKXSIZE=512`, `BLOCKYSIZE=512`, `COMPRESS=ZSTD`, `PREDICTOR=2/3`, `BIGTIFF=IF_SAFER`, `NUM_THREADS=ALL_CPUS` |
+| **3** | **`Zarr`** | **84.02 [S]** | **Best cloud-native N-D scientific array cube** (climate, weather, satellite time series, ML tensors, parallel writes). | `FORMAT=ZARR_V3`, `COMPRESS=ZSTD` (or `BLOSC`), `CONSOLIDATED_METADATA=YES`, 1–10 MB chunks, v3 sharding |
+| **4** | **`GPKG`** | **77.88 [A]** | **Best unified single-file container** combining raster tile pyramids + vector layers + tables for mobile/field/project handoff. | `TILE_FORMAT=PNG`/`WEBP`, `BLOCKSIZE=256`, `TILING_SCHEME=CUSTOM` (or `GoogleMapsCompatible`) |
+| **5** | **`netCDF`** | **76.71 [A]** | **Best single-file CF-compliant scientific archive** for climate, ocean, and atmospheric exchange across `xarray`/`CDO`/`NCO`. | `FORMAT=NC4`, `COMPRESS=DEFLATE`, `ZLEVEL=4-6`, `SHUFFLE=YES`, `FLETCHER32=YES` |
+
+*(Honorable mention for massive virtual mosaics: **`VRT`** [#6, 73.49] for $\le 5{,}000$ tiles and **`GTI`** [#13, 65.63] / **`STACIT`** [#10, 66.90] for 10,000–millions of tiles; **`TileDB`** [#7, 71.48] when you want MIT-licensed sparse+dense arrays with built-in versioning; **`JP2OpenJPEG`** [#8, 68.81] whenever JPEG 2000 is mandated.)*
+
+## Top 5 Overall Vector Drivers
+
+| Rank | Driver | Score & Tier | When to Pick It | Key Default Options to Set |
+|---:|---|---:|---|---|
+| **1** | **`GPKG`** | **86.64 [S]** | **Default single-file portable GIS format** — replaces Shapefile for desktop, mobile, multi-layer projects, and dual R+V bundles. | `SPATIAL_INDEX=YES`, `ADD_GPKG_OGR_CONTENTS=YES`, `FID=fid`, `GEOMETRY_NAME=geom`, `-gt 65536` on bulk loads |
+| **2** | **`PostgreSQL` / PostGIS** | **79.25 [A]** | **Default multi-user enterprise & web-backend spatial database** — ACID MVCC, roles, triggers, full spatial SQL, massive scale. | `PG_USE_COPY=YES`, `SPATIAL_INDEX=GIST`, `PRECISION=YES`, dedicated schema |
+| **3** | **`Parquet` (GeoParquet)** | **78.51 [A]** | **Default cloud-native analytical / lakehouse vector format** — tiny ZSTD columnar files for DuckDB, Spark, GeoPandas, Polars, QGIS. | `COMPRESSION=ZSTD`, `GEOMETRY_ENCODING=WKB`, `WRITE_COVERING_BBOX=YES`, `SORT_BY_BBOX=YES`, `ROW_GROUP_SIZE=65536–262144` |
+| **4** | **`SQLite` / SpatiaLite** | **75.38 [A]** | **Best embedded spatial-SQL file DB** when you need SpatiaLite geometry functions directly inside SQLite (note extra deps vs `GPKG`). | `SPATIAL_INDEX=YES`; prefer `GPKG` for general interchange |
+| **5** | **`OpenFileGDB`** | **72.46 [A]** | **Best Esri ArcGIS Pro interchange format** — built-in MIT clean-room read/write, completely replacing the proprietary `FileGDB` SDK. | `TARGET_ARCGIS_VERSION=ALL` or `ARCGIS_PRO_3_2` |
+
+*(Strong specialist runners-up: **`FlatGeobuf`** [#7, 68.03] for single-layer zero-server HTTP range-request web streaming; **`Arrow`** [#6, 71.31] for zero-copy IPC; **`PMTiles`** [#9, 61.95] for serverless web vector tile display; **`GeoJSONSeq`** [#14, 60.55] for human-readable Unix/git streaming pipelines!)*
+
+## Top Dual-Mode Winner (Both Raster & Vector)
+
+**`GPKG` (`82.17 [S]`)** stands alone at the top of the dual-mode ranking — outperforming #2 `SQLite` (`69.03 [B]`) and #3 `OpenFileGDB` (`68.56 [B]`) by more than **13 points** thanks to its open OGC specification, Public-Domain SQLite core, universal GIS adoption, and deep `gdal-autotest2` coverage (`22,322` vector + `3,550` raster LOC).
+
+## Five Habits to Retire Today
+
+1. **Stop creating `ESRI Shapefile` datasets** for new work — switch to `GPKG`, `Parquet`, or `FlatGeobuf`.
+2. **Stop leaving `GTiff` at default settings** (uncompressed strips!) — always set `TILED=YES`, `COMPRESS=ZSTD` (or `DEFLATE`), `PREDICTOR=2/3`, `BIGTIFF=IF_SAFER`, or write `COG` directly.
+3. **Stop installing the closed `FileGDB` SDK** — use GDAL's built-in MIT `OpenFileGDB`.
+4. **Stop archiving primary imagery in `ECW`, `MrSID`, or `Kakadu JP2KAK`** — publish open `COG` (or `JP2OpenJPEG` when JP2 is required).
+5. **Stop publishing raw `AAIGrid`/`XYZ` or untrusted `VRT`/`GML` pipelines** without strict precision, CRS, and parser-safety controls.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Adopt the "Five Habits to Retire Today" in your team's data standards and share lessons learned (including downstream GIS/QGIS/PostGIS compatibility wins) in FOSS4G community forums.
+- Review GDAL's beginner tutorials and cheat sheets to ensure default examples teach `COG`, `GPKG`, and `Parquet` with `ZSTD` rather than uncompressed `GTiff` or `ESRI Shapefile`.
+- Contribute domain-specific preset recommendations (e.g., SAR, LiDAR-derived DEMs, marine bathymetry, or parcel cadastres) for future editions of this handbook.
+
+### Contribution Topics for Developers
+
+- Evaluate changing or warning on hazardous legacy defaults in downstream tools (e.g., emitting deprecation notices or helpful hints when creating unindexed/uncompressed legacy files).
+- Optimize end-to-end pipelines between `COG`, `Zarr`, `GPKG`, and `GeoParquet` in `gdal raster` / `gdal vector` (RFC 104) so recommended Tier S/A presets are one-flag defaults.
+- Help close open bugs affecting recommended Tier S/A formats (such as `gdal vector concat` geometry-column alignment in `OSGeo/gdal#15670` and `OpenFileGDB` `.atx` rollback in `OSGeo/gdal#15803`).
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL 3.13 Raster Drivers Index](https://gdal.org/en/stable/drivers/raster/index.html)
+- [GDAL 3.13 Vector Drivers Index](https://gdal.org/en/stable/drivers/vector/index.html)
+- [Cloud-Native Geospatial Guide](https://guide.cloudnativegeo.org/)
+- [Library of Congress Digital Formats](https://www.loc.gov/preservation/digital/formats/)
+
+### Wikipedia
+- [GeoTIFF](https://en.wikipedia.org/wiki/GeoTIFF)
+- [GeoPackage](https://en.wikipedia.org/wiki/GeoPackage)
+- [Apache Parquet](https://en.wikipedia.org/wiki/Apache_Parquet)
+- [PostGIS](https://en.wikipedia.org/wiki/PostGIS)
+
+### YouTube Videos
+- [GeoPackage Vs GeoJSON Vs GeoParquet](https://www.youtube.com/watch?v=IATpGXaoemY)
+- [Writing Cloud Optimized GeoTIFFs (COGs) - Mastering GDAL Tools](https://www.youtube.com/watch?v=vHrT9pKmQgQ)
+- [Query global buildings using DuckDB, GeoParquet, and Source Cooperative](https://www.youtube.com/watch?v=gDvDo0oNtmw)
+- [FOSS4G - Cloud optimized formats for rasters and vectors explained](https://www.youtube.com/watch?v=hnWkbMBdhyg)

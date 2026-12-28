@@ -1,0 +1,243 @@
+# PROJ Internals, C/C++ APIs, and Contributing {#sec-proj-contributor}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Expert | **Perspectives:** Contributor | **Scope:** `PROJ/src/` and `PROJ/include/` architecture, `proj.h` C API (`PJ_CONTEXT`, thread safety, `proj_trans_array`), ISO 19111 C++ API, CMake + Ninja + ASan/UBSan builds, `ctest`/`gie`/`gtest` suites, projection bug fixes (`BUG-001`--`BUG-004`), `PROJ-data`, and Sphinx docs
+:::
+
+Moving from PROJ user to contributor means navigating two distinct layers inside `OSGeo/PROJ`: the **mathematical operation kernel** inherited and modernized from Gerald Evenden's C codebase, and the **ISO 19111:2019 C++ object model** introduced in PROJ 6 (`RFC 2`). Understanding how these layers connect---and how `PJ_CONTEXT`, SQLite metadata lookup, grid I/O, and CMake build targets fit together---lets you write thread-safe bindings, build with sanitizers, and fix real projection bugs cleanly.
+
+## Source Tree Architecture (`PROJ/src/` & `PROJ/include/`) [Intermediate]
+
+Inspecting the upstream `OSGeo/PROJ` tree reveals a clean split between public headers, C API orchestration, ISO 19111 modeling, and mathematical kernels:
+
+| Path | Role | Key Files / Contents |
+|---|---|---|
+| `include/proj/` | Public C++ headers (ISO 19111) | `common.hpp`, `coordinates.hpp`, `coordinatesystem.hpp`, `coordinateoperation.hpp`, `crs.hpp`, `datum.hpp`, `io.hpp`, `metadata.hpp`, `nn.hpp`, `util.hpp` |
+| `src/proj.h` | Public C API header (ABI-stable) | `PJ_CONTEXT`, `PJ`, `PJ_COORD`, `proj_create_crs_to_crs`, `proj_trans_array`, `proj_normalize_for_visualization` |
+| `src/proj_experimental.h` | Experimental C API surface | Currently empty placeholder for unstable C entry points |
+| `src/iso19111/` | ISO 19111:2019 C++ implementation | `c_api.cpp`, `crs.cpp`, `coordinatesystem.cpp`, `datum.cpp`, `factory.cpp`, `io.cpp`, `operation/` |
+| `src/projections/` | Forward/inverse map projections | `tmerc.cpp`, `tmerczoned.cpp`, `mod_ster.cpp`, `eck3.cpp`, `lcc.cpp`, `stere.cpp`, etc. |
+| `src/transformations/` | Datum, grid, and deformation ops | `helmert.cpp`, `molodensky.cpp`, `gridshift.cpp`, `hgridshift.cpp`, `vgridshift.cpp`, `xyzgridshift.cpp`, `deformation.cpp`, `defmodel.cpp`, `tinshift.cpp`, `horner.cpp`, `affine.cpp` |
+| `src/conversions/` | Axis, unit, and geocentric steps | `axisswap.cpp`, `cart.cpp`, `geoc.cpp`, `geocent.cpp`, `topocentric.cpp`, `unitconvert.cpp`, `set.cpp`, `noop.cpp` |
+| `src/geodesic.c`, `geodesic.h` | Karney's ellipsoidal geodesics | C99 implementation of direct/inverse geodesics and polygon area |
+| `src/filemanager.cpp`, `networkfilemanager.cpp` | Resource & network I/O | Search-path resolution (`PROJ_DATA`), `libcurl` HTTP range reads, chunk cache |
+| `src/pipeline.cpp`, `crs_to_crs.cpp` | Late-binding & pipeline driver | Chains `+step` operators and ranks `CoordinateOperation` candidates |
+| `src/pj_list.h`, `src/list.cpp` | Projection registry table | X-macro `PROJ_HEAD(id, name)` registry powering `proj_list_operations()` |
+
+Notice an architectural detail documented in `RFC 3`: while `src/geodesic.c` and `src/memvfs.c` remain C99, the projection kernels in `src/projections/` are compiled as **C++17** (`CMAKE_CXX_STANDARD 17`), even though they still export `extern "C"` setup entry points via `PJ_PROJECTION(name)`. Meanwhile, `src/iso19111/c_api.cpp` bridges the C++ `osgeo::proj` classes back to C callers through opaque handles wrapped in `src/proj.h`.
+
+## Mastering the `proj.h` C API [Intermediate to Advanced]
+
+Downstream C, C++, Rust, Go, and Python libraries (`GDAL`, `libgeotiff`, `PostGIS`, `pyproj`) bind exclusively to `src/proj.h`. Four design invariants govern correct usage.
+
+### 1. `PJ_CONTEXT` and Thread Safety
+
+Every `PJ*` transformation object is bound to a `PJ_CONTEXT*`. As documented in `src/proj.h`, `PJ_CONTEXT` isolates SQLite3 database handles (`proj.db`), error state (`proj_errno()`), logging callbacks, search paths, and grid caches:
+
+- **One `PJ_CONTEXT*` per thread:** Never share a single `PJ_CONTEXT*` or `PJ*` across concurrent threads. If you pass `nullptr` (`PJ_DEFAULT_CTX`), PROJ uses a process-wide default context, which is **not thread-safe** under concurrent transforms or context mutations.
+- **Assigning or cloning contexts:** Allocate one context per worker thread with `proj_context_create()`, create `PJ*` objects inside that context, or bind an existing object with `proj_assign_context(pj, ctx)` (or `proj_clone(ctx, pj)`).
+- **Process shutdown:** Call `proj_destroy(P)` on every `PJ*`, `proj_context_destroy(ctx)` on every created context, and `proj_cleanup()` once at process exit to release global caches.
+
+### 2. Late-Binding Creation and Axis Normalization
+
+`proj_create_crs_to_crs(ctx, source_crs, target_crs, area)` resolves `source_crs` and `target_crs` (EPSG codes, WKT2, PROJJSON, or PROJ strings) into an ordered pipeline:
+
+```c
+#include <stdio.h>
+#include "proj.h"
+
+int main(void) {
+    PJ_CONTEXT *ctx = proj_context_create();
+    PJ *raw = proj_create_crs_to_crs(ctx, "EPSG:4326", "EPSG:32610", NULL);
+    if (!raw) return 1;
+
+    /* Normalize to GIS (lon/easting first, lat/northing second) */
+    PJ *norm = proj_normalize_for_visualization(ctx, raw);
+    proj_destroy(raw);
+    if (!norm) {
+        proj_context_destroy(ctx);
+        return 1;
+    }
+
+    PJ_COORD pts[2] = {
+        proj_coord(-122.4194, 37.7749, 0.0, HUGE_VAL),
+        proj_coord(-121.8863, 37.3382, 0.0, HUGE_VAL)
+    };
+
+    /* Batch transform in-place */
+    if (proj_trans_array(norm, PJ_FWD, 2, pts) != 0) {
+        fprintf(stderr, "Transform error: %s\n",
+                proj_errno_string(proj_errno(norm)));
+    } else {
+        for (size_t i = 0; i < 2; ++i) {
+            printf("E=%.4f N=%.4f\n", pts[i].enu.e, pts[i].enu.n);
+        }
+    }
+
+    proj_destroy(norm);
+    proj_context_destroy(ctx);
+    proj_cleanup();
+    return 0;
+}
+```
+
+### 3. Batch Performance: `proj_trans`, `proj_trans_array`, and `proj_trans_generic`
+
+For transforming millions of vertices:
+
+- `proj_trans(P, PJ_FWD, c)` passes and returns a 32-byte `PJ_COORD` union by value per point. Calling it in a tight loop works well for modest counts, but pays per-call function dispatch overhead.
+- `proj_trans_array(P, PJ_FWD, n, coords)` transforms a contiguous `PJ_COORD` array in one C boundary crossing, keeping instruction caches hot and amortizing `PJ` validation.
+- `proj_trans_generic(P, PJ_FWD, x, sx, nx, y, sy, ny, z, sz, nz, t, st, nt)` operates directly on **strided planar arrays** (for example, GDAL `OGRPoint` / NumPy / Arrow buffers) without copying coordinates into `PJ_COORD` structs! That eliminates an entire $O(n)$ memory copy in high-throughput vector/raster pipelines.
+
+### 4. Bounding Box Transformation (`proj_trans_bounds`)
+
+Never transform just the 4 corners of a raster bounding box (`xmin, ymin, xmax, ymax`), because curved parallels and meridians bow outward in projected space. `proj_trans_bounds()` (and `proj_trans_bounds_3D()`) automatically densifies boundary edges (`densify_pts`, typically 21 points per edge) and handles antimeridian/pole edge cases cleanly.
+
+## ISO 19111 C++ API (`osgeo::proj`) [Advanced]
+
+When you need programmatic inspection of CRS components, WKT2/PROJJSON serialization, or custom `CoordinateOperationContext` filtering (for example, filtering candidates by extent, authority preference, or grid availability), link directly to the C++ classes in `include/proj/`:
+
+- **`osgeo::proj::io` (`io.hpp`):** `DatabaseContext::create()` opens `proj.db`; `AuthorityFactory::create(dbContext, "EPSG")` builds authoritative objects; `createFromUserInput(text, dbContext)` parses EPSG/WKT1/WKT2/PROJJSON/PROJ strings; `WKTFormatter`, `PROJStringFormatter`, and `JSONFormatter` serialize objects via `IWKTExportable`, `IPROJStringExportable`, and `IJSONExportable`.
+- **`osgeo::proj::crs` (`crs.hpp`):** `CRS`, `GeodeticCRS`, `GeographicCRS`, `ProjectedCRS`, `VerticalCRS`, `CompoundCRS`, `DerivedProjectedCRS`, and `BoundCRS`. Notice that PROJ wraps smart pointers in `util::nn<std::shared_ptr<T>>` (`nn.hpp`) to enforce non-null invariants at compile time.
+- **`osgeo::proj::operation` (`coordinateoperation.hpp`):** `CoordinateOperationFactory::create()->createOperations(srcCrs, dstCrs, opContext)` returns ranked `CoordinateOperationNNPtr` candidates; `CoordinateTransformer` executes coordinate batches directly.
+
+```cpp
+#include "proj/crs.hpp"
+#include "proj/coordinateoperation.hpp"
+#include "proj/io.hpp"
+
+using namespace osgeo::proj;
+
+auto db = io::DatabaseContext::create();
+auto src = std::dynamic_pointer_cast<crs::CRS>(
+    io::createFromUserInput("EPSG:4269", db).as_nullable());
+auto dst = std::dynamic_pointer_cast<crs::CRS>(
+    io::createFromUserInput("EPSG:6318", db).as_nullable());
+
+auto opCtx = operation::CoordinateOperationContext::create(
+    io::AuthorityFactory::create(db, std::string()), nullptr, 0.0);
+auto ops = operation::CoordinateOperationFactory::create()
+    ->createOperations(NN_CHECK_ASSERT(src), NN_CHECK_ASSERT(dst), opCtx);
+```
+
+In CMake consumer projects (`docs/source/development/cmake.rst`), link against the imported target `PROJ::proj` via `find_package(PROJ REQUIRED CONFIG)`.
+
+## Building from Source with CMake, Ninja, and Sanitizers [Intermediate]
+
+PROJ 9.0+ dropped Autotools (`RFC 7`) and standardized exclusively on **CMake >= 3.22.1** (`CMakeLists.txt`). Required build dependencies are `sqlite3` (CLI executable + `SQLite3 >= 3.11` library), `libtiff` (unless `-DENABLE_TIFF=OFF`), and `libcurl` (unless `-DENABLE_CURL=OFF`), plus C99 and C++17 compilers. `nlohmann_json` is bundled internally by default (`-DNLOHMANN_JSON_ORIGIN=auto|internal|external`).
+
+A fast contributor build with **Ninja**, **ccache**, **AddressSanitizer (ASan)**, and **UndefinedBehaviorSanitizer (UBSan)** looks like this:
+
+```bash
+cmake -S . -B build-asan -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g" \
+  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g" \
+  -DBUILD_TESTING=ON \
+  -DUSE_EXTERNAL_GTEST=ON
+cmake --build build-asan -j"$(nproc)"
+```
+
+Key CMake options in `CMakeLists.txt` every contributor should know:
+
+| CMake Option | Default | Purpose |
+|---|---|---|
+| `BUILD_SHARED_LIBS` | `ON` | Build `libproj.so` (`ON`) or static `libproj.a` (`OFF`) |
+| `ENABLE_TIFF` | `ON` | Required to read Cloud Optimized Geodetic TIFF grids |
+| `ENABLE_CURL` | `ON` | Enables `PROJ_NETWORK=ON` HTTP range requests |
+| `BUILD_TESTING` | `ON` | Builds `test/gie`, `test/unit`, `test/cli`, and `src/tests/` |
+| `USE_EXTERNAL_GTEST` | Auto | Uses system `GTest >= 1.8.1`, or `FetchContent` v1.15.2 if online |
+| `TESTING_USE_NETWORK` | `ON` | Probes network availability to toggle `RUN_NETWORK_DEPENDENT_TESTS` |
+| `EMBED_RESOURCE_FILES` | `OFF` (shared) / `ON` (static) | `RFC 8`: embeds `proj.db` and `proj.ini` inside `libproj` |
+| `PROJ_DATA_ENV_VAR_TRIED_LAST` | `OFF` | Forces installed `CMAKE_INSTALL_DATADIR/proj` ahead of `PROJ_DATA` |
+
+PROJ configures `-fvisibility=hidden` globally (`CMAKE_C_VISIBILITY_PRESET hidden`) and enables strict warning flags (`-Wall -Wextra -Wshadow -Wmissing-declarations -Werror=vla -Werror=format-security`, plus `-Weffc++` and `-Wzero-as-null-pointer-constant` in C++). Before opening a pull request, run `pre-commit run --all-files` (`.clang-format` and linters) and set `git config blame.ignoreRevsFile .git-blame-ignore-revs` (`docs/source/development/dev_practices.rst`).
+
+## Running `ctest`, `gie`, and `gtest` Suites [Intermediate]
+
+PROJ's test suite (`test/CMakeLists.txt` and `test/unit/CMakeLists.txt`) spans four layers:
+
+1. **GIE & GIGS declarative tests (`test/gie/*.gie`, `test/gigs/*.gie`):** Registered via `proj_add_gie_test(...)` (such as `Builtins`, `Axisswap`, `4D-API-cs2cs-style`, `Deformation`, `geotiff_grids`, and IOGP `GIGS-5101`..`5208`).
+2. **GoogleTest C++ unit tests (`test/unit/`):** Covers ISO 19111 parsing, `test_c_api`, `test_crs`, `test_operation`, `test_tinshift`, `test_tmerczoned`, `test_polyhedral`, `test_misc`, and `test_fork` (fork-safety with pthreads).
+3. **Geodesic self-tests (`src/tests/geodtest.c`, `geodsigntest.c`):** Verifies Karney's geodesic accuracy across antipodal and edge cases.
+4. **CLI & post-install checks (`test/cli/`, `test/postinstall/`):** Validates `projinfo`, `cs2cs`, `cct`, and downstream `find_package(PROJ)` integration.
+
+Run the entire suite offline or filter specific tests cleanly with `ctest`:
+
+```bash
+# Run all offline tests in parallel under ASan/UBSan:
+ctest --test-dir build-asan --output-on-failure -j"$(nproc)"
+
+# Run a single GIE or unit test:
+ctest --test-dir build-asan -R "Builtins|test_tmerczoned" --output-on-failure
+
+# Run a standalone .gie file directly with verbose diagnostics:
+./build-asan/bin/gie -vvvv test/gie/more_builtins.gie
+```
+
+## Adding a Projection or Fixing Projection Bugs [Advanced to Expert]
+
+Every classic projection in `src/projections/` follows a uniform C-style registration contract inside C++17 source files:
+
+1. **Implement `src/projections/<name>.cpp`:**
+   - Declare `PROJ_HEAD(<name>, "Human-Readable Projection Name") "\n\tCategory, Sph&Ell";`.
+   - Define an opaque parameter struct (`struct pj_opaque` or `pj_<name>_data`), forward (`<name>_s_forward` / `<name>_e_forward`), and inverse (`<name>_s_inverse` / `<name>_e_inverse`) functions operating on radians (`PJ_LP {lam, phi}`) and unit-sphere/ellipsoid coordinates (`PJ_XY {x, y}` normalized by `P->a` and `P->ra = 1.0 / P->a`).
+   - Implement `PJ *PJ_PROJECTION(<name>)`, parsing parameters with `pj_param(P->ctx, P->params, ...)`, setting `P->fwd` and `P->inv` (and `P->destructor` if allocating nested `PJ*` objects or buffers), and returning `pj_default_destructor(P, PROJ_ERR_...)` on invalid parameters.
+2. **Register the projection in two places:**
+   - Add `PROJ_HEAD(<name>, "...")` alphabetically in `src/pj_list.h` (consumed by `src/list.cpp`).
+   - Add `projections/<name>.cpp` to `SRC_LIBPROJ_PROJECTIONS` in `src/lib_proj.cmake`.
+3. **Add `gie` and/or `gtest` coverage:** Add `<gie-strict>` test vectors (`operation`, `tolerance`, `accept`, `expect`, plus `expect failure errno ...` for out-of-domain and bad-parameter cases) in `test/gie/` or `test/unit/`.
+
+### Case Studies: Real Verified Bugs (`BUG-001`--`BUG-004`)
+
+Inspecting `src/projections/` turns up subtle invariants that trip up even experienced contributors (documented in @sec-app-bugs):
+
+- **`BUG-001` (`src/projections/mod_ster.cpp`, lines 186, 212--217, 249--254; `OSGeo/PROJ#4933`):** `PJ_PROJECTION(gs48)`, `alsk`, and `gs50` override `P->a` directly (`P->a = 6370997.;` or `6378206.4`) inside setup *after* generic PROJ initialization has already cached `P->ra = 1.0 / P->a`. Because PROJ's outer driver multiplies forward outputs by `P->a` and inverse inputs by `P->ra`, failing to update `P->ra` causes forward and inverse projections to disagree in scale. Fix: call `pj_calc_ellipsoid_params(P, P->a, P->es)` (or recompute `P->ra = 1.0 / P->a`) whenever overriding `P->a`.
+- **`BUG-002` (`src/projections/mod_ster.cpp`, lines 145, 165, 185; `OSGeo/PROJ#4932`):** `mil_os`, `lee_os`, and `gs48` set `P->es = 0.;` to force spherical equations without also clearing `P->e = 0.;`. If a user passes `+ellps=WGS84` (the default), `P->e` remains non-zero while `P->es` is zero, corrupting downstream ellipsoidal helpers.
+- **`BUG-003` (`src/projections/tmerczoned.cpp`, lines 88--112; `OSGeo/PROJ#4996`):** `tmerczoned` delegates each zone to an inner `Q->tmerc = pj_tmerc(nullptr)`. In setup, `Q->zoneWidth = pj_param(P->ctx, P->params, "dwidth").f * DEG_TO_RAD;` never checks `pj_param(P->ctx, P->params, "twidth").i` to reject missing `+width`, risking division by zero in `static_cast<int>(M_PI / Q->zoneWidth)`. Furthermore, setup copies `P->k0` and calls `pj_calc_ellipsoid_params(Q->tmerc, P->a, P->es)`, but forgets to copy `P->phi0`, silently ignoring `+lat_0`.
+- **`BUG-004` (`src/projections/eck3.cpp`; `OSGeo/PROJ#5002`):** `eck3_s_inverse` computes `lp.phi = xy.y / Q->C_y;` and divides by `asqrt(1. - Q->B * lp.phi * lp.phi)` without checking whether $|y|$ exceeds the valid polar boundary ($|\phi| > \pi/2$), accepting out-of-domain inverse points instead of setting `proj_errno_set(P->ctx, PROJ_ERR_COORD_TRANSFM_OUTSIDE_PROJECTION_DOMAIN)`.
+
+Every one of these bugs shares a lesson for contributors: **test spherical vs. ellipsoidal defaults, parameter omission, non-zero `+lat_0` / `+x_0`, and out-of-domain inverse coordinates** in your `gie` files!
+
+## Contributing Grids to `PROJ-data` and Sphinx Docs [Intermediate]
+
+Not all contributions are C++ code. Two high-impact areas welcome contributors continuously:
+
+1. **Geodetic grid files (`OSGeo/PROJ-data`):** Since `RFC 5`, PROJ distributes grids exclusively as Cloud Optimized Geodetic TIFF grids (`.tif`) following the `${cc}_${agency}_${name}.tif` naming scheme (for example, `fr_ign_ntf_r93.tif`, `us_noaa_nadcon5_*.tif`). Contributors convert national NTv2/GTX/ASCII grids using the `grid_tools/` utilities in `OSGeo/PROJ-data`, verify open-data licensing (`CC0`, `CC-BY`, public domain, or equivalent), register entries in `PROJ/data/sql/grid_alternatives.sql`, and validate database consistency with `scripts/grid_checks.py`.
+2. **Sphinx documentation (`PROJ/docs/source/`):** PROJ builds `https://proj.org` using Sphinx from reStructuredText files under `docs/source/`. When documenting a projection (`docs/source/operations/projections/`), follow `docs/source/operations/projections/merc.rst` as the canonical template (classification table, `.. figure::`, CLI examples, and parameter list), and run spelling/link checks locally before opening a PR.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Reproduce projection edge-case discrepancies (such as missing `+lat_0` or out-of-domain inverse coordinates) with minimal `cct` or `gie` scripts and attach them to open GitHub issues.
+- Proofread `docs/source/operations/projections/` pages against actual `proj` CLI behavior and submit Sphinx documentation PRs following `merc.rst`.
+- Package and verify open-license regional datum grids from local mapping agencies for inclusion in `OSGeo/PROJ-data`.
+
+### Contribution Topics for Developers
+
+- Submit PRs with regression `.gie` / `gtest` cases for open projection bugs `BUG-001` (`OSGeo/PROJ#4933`), `BUG-002` (`OSGeo/PROJ#4932`), `BUG-003` (`OSGeo/PROJ#4996`), and `BUG-004` (`OSGeo/PROJ#5002`).
+- Expand `test/unit/` C++ tests for `proj_trans_generic()` strided buffers, `proj_trans_bounds_3D()`, and `CoordinateOperationFactory` multi-step filters.
+- Run clang-tidy, UndefinedBehaviorSanitizer, and AddressSanitizer across legacy `src/projections/*.cpp` files to harden domain validation and eliminate floating-point undefined behavior.
+- Improve `test/fuzzers/` harnesses (beyond `proj_crs_to_crs_fuzzer.cpp`) to cover WKT1/WKT2, PROJJSON, `tinshift`, and `defmodel` parsers.
+
+## References and Learning Resources
+
+### Primary Sources
+- [PROJ Developer Documentation & C/C++ Reference](https://proj.org/en/stable/development/reference/index.html)
+- [PROJ Contributing Guidelines (`CONTRIBUTING.md`)](https://proj.org/en/stable/community/contributing.html)
+- [PROJ CMake Consumer Guide](https://proj.org/en/stable/development/cmake.html)
+- [OSGeo/PROJ Source Repository](https://github.com/OSGeo/PROJ)
+- [OSGeo/PROJ-data Repository](https://github.com/OSGeo/PROJ-data)
+
+### Wikipedia
+- [PROJ](https://en.wikipedia.org/wiki/PROJ)
+- [CMake](https://en.wikipedia.org/wiki/CMake)
+- [Application binary interface](https://en.wikipedia.org/wiki/Application_binary_interface)
+- [Geodesics on an ellipsoid](https://en.wikipedia.org/wiki/Geodesics_on_an_ellipsoid)
+- [Well-known text representation of coordinate reference systems](https://en.wikipedia.org/wiki/Well-known_text_representation_of_coordinate_reference_systems)
+
+### YouTube Videos
+- [2023 | Introduction to Coordinate Systems - Javier Jimenez Shaw](https://www.youtube.com/watch?v=4OOGVIajt9Y)
+- [2023 | Site Calibration with PROJ and WKT2 - Javier Jimenez Shaw](https://www.youtube.com/watch?v=dvHB-oFR0kQ)
+- [FOSS4G 2016: Coordinate systems and map projections with EPSG.io](https://www.youtube.com/watch?v=VCZQfDl5ejY)

@@ -1,0 +1,166 @@
+# Computational Geometry and Signal Theory {#sec-foundations-compgeom-signal}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Advanced | **Perspectives:** User / Contributor | **Scope:** Simple Features and curved geometries, DE-9IM predicates, geometric robustness (noding, snap rounding, DCEL), spatial indexing, Nyquist-Shannon sampling, resampling kernels, overviews, compression, and cloud byte-range I/O
+:::
+
+Vector spatial engines (GEOS) and raster engines (GDAL) obey two complementary mathematical disciplines. **Computational geometry** models continuous point sets, planar graphs, and topological invariants under finite-precision arithmetic. **Discrete signal theory** models continuous Earth radiances and elevations sampled on grids, governed by bandwidth limits, convolution kernels, and entropy coding. Mastering both explains why polygons fail validity checks, why bicubic resampling introduces negative undershoots, and why Cloud-Optimized GeoTIFF (`COG`) and GeoParquet outperform legacy archives over HTTP.
+
+## Simple Features Geometry Hierarchy and Curved Extensions [Intermediate]
+
+The OGC Simple Feature Access specification (`ISO 19125-1`) [@ogc_sfa] defines the canonical vector object hierarchy shared by GDAL (`OGRGeometry` in `ogr/ogr_core.h`), GEOS (`geos::geom::Geometry`), PostGIS, and GeoPackage:
+
+- **Linear primitives and collections:** `Point` (0D), `LineString` (1D piecewise linear), `Polygon` (2D planar surface bounded by one exterior `LinearRing` and zero or more interior hole rings), plus homogeneous/heterogeneous collections (`MultiPoint`, `MultiLineString`, `MultiPolygon`, `GeometryCollection`).
+- **Curved ISO SQL/MM Part 3 extensions:** `CircularString` (`wkbCircularString`, circular arc segments defined by vertex triples), `CompoundCurve` (`wkbCompoundCurve`, contiguous chains of linear and circular arcs), `CurvePolygon` (`wkbCurvePolygon`), `MultiCurve`, and `MultiSurface`.
+- **Ordinate dimensions:** Every geometry carries 2D `(X, Y)` coordinates and optional `Z` (elevation), `M` (linear measure), or `ZM` ordinates (`1000`-series, `2000`-series, `3000`-series WKB type codes).
+
+Note a key architectural boundary: GDAL (`OGRGeometry`) represents and converts curved geometries natively (using `stroke` / `getLinearGeometry()` when linearizing), whereas GEOS executes constructive overlay operations on linearized primitives (and exposes `Z`/`M` propagation contracts that remain an active documentation area, see `BUG-014` in @sec-app-bugs).
+
+## DE-9IM Topological Predicates [Intermediate]
+
+To characterize how two geometries $A$ and $B$ interact without relying on fragile ad-hoc rules, Egenhofer, Franzosa [@egenhofer1991], and Clementini et al. [@clementini1993] formulated the **Dimensionally Extended 9-Intersection Model (DE-9IM)**. Every geometry $G$ is partitioned into three disjoint point sets:
+
+- **Interior $I(G)$:** Points inside the geometry (for a polygon, its open area; for a line, all points except its endpoints; for a point, the point itself).
+- **Boundary $B(G)$:** For a polygon, its rings; for a non-closed line, its two endpoints (a closed ring has *empty* boundary $B = \emptyset$ under the mod-2 rule!); for a point, $\emptyset$.
+- **Exterior $E(G)$:** All points in $\mathbb{R}^2$ not in $I(G) \cup B(G)$.
+
+The DE-9IM $3 \times 3$ matrix records the maximum topological dimension (`F` = empty, `0` = point, `1` = line, `2` = area) of all nine pairwise intersections:
+
+$$
+\text{DE-9IM}(A, B) =
+\begin{bmatrix}
+\dim(I(A) \cap I(B)) & \dim(I(A) \cap B(B)) & \dim(I(A) \cap E(B)) \\
+\dim(B(A) \cap I(B)) & \dim(B(A) \cap B(B)) & \dim(B(A) \cap E(B)) \\
+\dim(E(A) \cap I(B)) & \dim(E(A) \cap B(B)) & \dim(E(A) \cap E(B))
+\end{bmatrix}
+$$
+
+Flattened row-major into a 9-character pattern (`*` = wildcard, `T` = non-empty `{0,1,2}`), DE-9IM defines every named OGC predicate cleanly (evaluated by `RelateNG` in GEOS `src/operation/relateng/`):
+
+| Predicate | DE-9IM Pattern(s) | Key Topological Distinction |
+|---|---|---|
+| `Equals(A, B)` | `T*F**FFF*` | Same point set (ignores vertex order or collinear vertices) |
+| `Touches(A, B)` | `FT*******` or `F**T*****` or `F***T****` | Boundaries or boundary-interiors touch, with **disjoint interiors** |
+| `Crosses(A, B)` | `T*T******` (0D/1D vs 1D/2D) or `0********` (line/line) | Interiors intersect in dimension strictly less than $\max(\dim A, \dim B)$ |
+| `Overlaps(A, B)` | `T*T***T**` (0D/2D) or `1*T***T**` (1D) | Same dimension; interiors intersect and neither contains the other |
+| `Contains(A, B)` | `T*****FF*` | Every point of $B$ is in $A$ **and** $I(A) \cap I(B) \neq \emptyset$ |
+| `Covers(A, B)` | `T*****FF*` or `*T****FF*` or `***T**FF*` or `****T*FF*` | Every point of $B$ lies in $I(A) \cup B(A)$ (no interior-interior requirement!) |
+
+Why does **`Contains` vs. `Covers`** trip up so many users? A line segment lying entirely along the *boundary* ring of a polygon has $I(\text{Polygon}) \cap I(\text{Line}) = \emptyset$: `Polygon.Contains(Line)` returns **`False`**, whereas `Polygon.Covers(Line)` returns **`True`**. Unless you specifically require interior penetration, `Covers` / `CoveredBy` is usually both faster and closer to user intent.
+
+## Geometric Robustness: Noding, Snap Rounding, and DCELs [Advanced]
+
+Exact floating-point predicates (`CGAlgorithmsDD`, @sec-foundations-math) tell you *whether* two segments intersect, but constructing new output geometries (union, intersection, difference) requires storing newly computed intersection coordinates back into IEEE 754 `float64` (or a fixed precision grid). That rounding step can move a newly created intersection vertex slightly onto the wrong side of a third segment, creating micro-bowties, self-intersections, and `TopologyException` crashes.
+
+Modern GEOS (`OverlayNG`, `src/operation/overlayng/`, and `src/noding/snapround/`) prevents these failures through a three-stage pipeline:
+
+1. **Sweep-line Noding (`MCIndexNoder`):** A sweep-line / monotone-chain index identifies all crossing segment pairs and splits segments at intersection vertices so that no two segments cross in their interiors.
+2. **Snap Rounding (`SnapRoundingNoder`, `HotPixel`, based on Hobby 1999 [@hobby1999]):** Coordinates are quantized onto a discrete grid of scale $S$. Each vertex defines a square **hot pixel** of width $1/S$; any edge passing through a hot pixel is routed through the pixel's center. Because snap rounding guarantees that all segments intersect *only* at shared grid nodes with bounded perturbation $\le \frac{\sqrt{2}}{2S}$, topology remains self-consistent after rounding.
+3. **Planar Subdivision via Half-Edges / DCEL (`OverlayGraph` and `QuadEdgeSubdivision`):** Once edges are fully noded, GEOS builds a **Doubly Connected Edge List (DCEL)**-style planar graph (`OverlayGraph`, `src/operation/overlayng/OverlayGraph.h`) where every undirected edge splits into two oppositely directed half-edges (`OverlayEdge` symmetric pairs) linked around vertices in cyclic angular order and carrying `OverlayLabel` interior/boundary/exterior tags for faces on left and right. Extracting `Union`, `Intersection`, or `Difference` reduces to filtering labeled half-edges and walking closed face loops! (GEOS also implements Guibas-Stolfi quad-edge planar subdivisions in `QuadEdgeSubdivision` for Delaunay triangulation and Voronoi diagrams.)
+
+## Spatial Indexing: R-Trees, STR Packing, Hilbert Ordering, and Quadtrees [Intermediate]
+
+Brute-force intersection of $N$ features with $M$ features takes $\mathcal{O}(NM)$ time. Spatial indexes bound each geometry by its axis-aligned Minimum Bounding Rectangle (MBR / `Envelope`) and prune non-overlapping pairs in $\mathcal{O}(\log N)$ query time:
+
+- **Dynamic R-tree [@guttman1984]:** Balanced tree of nested MBRs supporting insertions and deletions; node overlap degrades query selectivity if inserted in random order.
+- **Sort-Tile-Recursive (STR) Packed R-tree [@leutenegger1997]:** For static read-only datasets, **STR packing** sorts $N$ envelopes along $X$, slices them into $\lceil \sqrt{N / C} \rceil$ vertical slabs (where $C$ is node capacity), sorts each slab along $Y$, and packs leaves tightly. GEOS provides `STRtree`, `SimpleSTRtree`, and `TemplateSTRtree` (`include/geos/index/strtree/`), maximizing page utilization and minimizing bounding-box overlap.
+- **Hilbert Curve Ordering & `HPRtree`:** Sorting bounding boxes by the **Hilbert space-filling curve** index of their centers preserves 2D spatial locality in a 1D array before bottom-up packing. JTS uses `HPRtree` (Hilbert Packed R-tree) in `RelateNG`, while GEOS provides `HilbertCode` / `HilbertEncoder` (used in `CoverageUnion`) alongside `TemplateSTRtree` and `VertexSequencePackedRtree`.
+- **Quadtree (`geos/index/quadtree/Quadtree.h`):** Recursively subdivides space into four quadrants; supports dynamic inserts/removals without rebalancing, though unbalanced point clusters can increase tree depth.
+
+## Discrete Signal Theory and the Nyquist-Shannon Sampling Theorem [Intermediate]
+
+Switching from vectors to rasters moves us from point-set topology to **sampled continuous signals**. A satellite sensor or LiDAR gridding algorithm samples a continuous spatial field $f(x, y)$ at spacing $\Delta x$.
+
+The **Nyquist-Shannon sampling theorem** states that a signal band-limited to maximum spatial frequency $f_{\max}$ cycles per unit length can be reconstructed *without aliasing* if and only if the sampling rate $f_s = 1/\Delta x$ exceeds twice $f_{\max}$:
+
+$$
+f_s > 2 f_{\max} \qquad \Longleftrightarrow \qquad f_{\max} < f_{\text{Nyquist}} = \frac{1}{2 \Delta x} = 0.5\text{ cycles/pixel}
+$$
+
+Energy at spatial frequencies $|f| > f_{\text{Nyquist}}$ that is not attenuated by a pre-filter folds back ("aliases") into lower frequencies as moire patterns, jagged staircases, or false terrain ridges.
+
+## 1D and 2D Interpolation and Resampling Kernels [Intermediate]
+
+Reprojecting (`gdalwarp`) or downsampling (`gdaladdo` / `gdal raster overview`) a raster evaluates a continuous reconstruction filter $h(x)$ (applied separably as $h(x)\,h(y)$ in 2D) at sub-pixel offsets. Figure @fig-resampling-kernels compares the four workhorse kernels implemented in `GDALWarpKernel` (`alg/gdalwarpkernel.cpp`).
+
+![(a) Spatial support and weights of Nearest, Bilinear, Bicubic (Keys $a=-0.5$), and Lanczos-3 kernels. (b) Normalized frequency magnitude response $|H(f)|$ relative to the Nyquist limit ($0.5\text{ cycles/pixel}$).](../../figures/fig14_resampling_kernels.png){#fig-resampling-kernels}
+
+| Resampling Kernel | Spatial Support | Key Properties & Artifacts | Ideal Use Case |
+|---|---|---|---|
+| **Nearest Neighbor** (`near`) | $[-0.5, 0.5)$ ($1 \times 1$) | Zero value synthesis; terrible post-Nyquist stopband leakage (aliasing & stair-stepping) | Categorical land-cover classes, integer masks |
+| **Bilinear** (`bilinear`) | $[-1, 1]$ ($2 \times 2$) | $C^0$ continuous, non-negative weights (never overshoots); heavy passband roll-off blurs sharp edges | Fast previewing, non-negative probability/DEM interpolation |
+| **Bicubic (Keys $a=-0.5$)** (`cubic`) | $[-2, 2]$ ($4 \times 4$) | Catmull-Rom cubic convolution; sharper passband than bilinear, slight negative lobes ($\approx -0.094$) | General-purpose optical imagery reprojection |
+| **Lanczos-3** (`lanczos`) | $[-3, 3]$ ($6 \times 6$) | Windowed sinc $\operatorname{sinc}(x)\operatorname{sinc}(x/3)$; steep transition near Nyquist $0.5\text{ cyc/px}$, strongest **Gibbs ringing** near step edges | High-precision continuous imagery where crisp detail outweighs ringing |
+
+Notice the fundamental signal-processing trade-off in Figure @fig-resampling-kernels: any kernel whose frequency response approaches an ideal brick-wall low-pass filter at $f = 0.5\text{ cycles/pixel}$ *must* exhibit negative lobes in space (the **Gibbs phenomenon**). Near high-contrast coastlines, building roofs, or `NoData` boundaries, negative lobes in `cubic` or `lanczos` can produce out-of-range pixel values (such as negative reflectance or values exceeding `uint8` `[0, 255]`).
+
+## Overview Pyramid Generation (`gdaladdo` / COG Overviews) [Intermediate]
+
+When zooming out to view a $100{,}000 \times 100{,}000$ image at $1{,}000 \times 1{,}000$ screen pixels, reading full-resolution tiles and picking every 100th pixel violates Nyquist by $100\times$, causing severe aliasing and saturating I/O. **Overview pyramids** precompute power-of-two downsampled levels ($1/2, 1/4, 1/8, \dots$) managed in GDAL via `GDALDefaultOverviews` (`gcore/gdaldefaultoverviews.cpp`):
+
+- For **continuous imagery**, use low-pass averaging (`AVERAGE`, `GAUSS`, or `RMS` for variance/radar backscatter) rather than `NEAREST` when building overviews so high-frequency energy above the coarser level's Nyquist limit is filtered out before subsampling.
+- For **categorical/classified rasters**, use `MODE` or `NEAREST` so class codes are never blended into meaningless averages (e.g., averaging class `1 = Forest` and `3 = Water` into `2 = Urban`).
+
+## Compression Theory: Entropy Coding, Predictors, Wavelets, and LERC [Advanced]
+
+Raw geospatial rasters are massive because neighboring pixels are strongly spatially correlated. Compression pipelines separate **decorrelation** (removing spatial redundancy) from **entropy coding** (packing symbols near the Shannon entropy bound):
+
+- **Dictionary & Entropy Codecs (`DEFLATE`, `ZSTD`):** Both `DEFLATE` (LZ77 sliding-window matching + Huffman coding) and **Zstandard (`ZSTD`)** (LZ77 + Finite State Entropy / Asymmetric Numeral Systems) compress byte streams losslessly [@zstd_docs]. `ZSTD` typically achieves higher compression ratios at $3\text{--}5\times$ faster decompression speeds than `DEFLATE`.
+- **TIFF Horizontal Predictors (`PREDICTOR=2` and `3`):** Byte-oriented compressors struggle on multi-byte integers (`Int16`, `UInt16`) and IEEE 754 floats because smooth gradients flip low-order bits unpredictably. Enabling `PREDICTOR=2` (horizontal integer differencing $\Delta x_i = x_i - x_{i-1}$) for integer imagery, or `PREDICTOR=3` (byte-shuffling exponents/mantissas across pixels before horizontal differencing) for `Float32`/`Float64` DEMs (`frmts/gtiff/geotiff.cpp`), dramatically improves `DEFLATE` and `ZSTD` compression ratios without losing a single bit.
+- **Wavelets (`JPEG 2000` / `OpenJPEG`) vs. `LERC`:** Discrete Wavelet Transforms (CDF 9/7 lossy, 5/3 lossless) pack multi-resolution frequency subbands natively, enabling progressive decode at the cost of high CPU decode complexity and multi-tile boundary artifacts. By contrast, **LERC** (Limited Error Raster Compression) [@lerc_repo] quantizes elevation or floating-point rasters on small $8 \times 8$ / tile blocks within an explicit, user-guaranteed maximum absolute error bound $\epsilon$ (e.g., `MAX_Z_ERROR=0.01` meters), delivering lossless-grade scientific control at speeds approaching `ZSTD`.
+
+## Cloud Byte-Range I/O and Columnar Layouts [Intermediate]
+
+Traditional file formats assume cheap local POSIX `lseek()` and `read()` calls. Over HTTPS or object storage (`S3`, `GCS`, `Azure Blob`), each network request incurs $20\text{--}100\text{ ms}$ of round-trip latency, while bandwidth is billed per byte transferred.
+
+Cloud-native geospatial formats optimize for **HTTP `Range: bytes=start-end` requests** via GDAL's `/vsicurl/` and cloud VSI layer (`port/cpl_vsil_curl.cpp`):
+
+- **Tile-based Header Locality (`COG`):** A Cloud-Optimized GeoTIFF places all Image File Directory (IFD) byte offsets and overview headers in the first few kilobytes of the file, followed by compressed spatial tiles (e.g., $512 \times 512$). Reading any arbitrary map viewport requires just 1--2 cached header range reads plus the exact tiles intersecting the viewport.
+- **Spatial Clustering + Row-Group Pruning (`GeoParquet`, `FlatGeobuf`, `Arrow`):** Legacy row-oriented formats (Shapefile, GeoJSON) scatter attributes and coordinates interleavingly across the entire file. Columnar formats like **Apache Parquet / GeoParquet** [@geoparquet_spec] and **Apache Arrow** [@apache_arrow] store each attribute in contiguous compressed column pages grouped into Row Groups with min/max bounding-box statistics (ideally Hilbert-sorted or spatial-partitioned), allowing query engines (GDAL, DuckDB, PyArrow) to skip irrelevant row groups and read *only* requested columns via byte-range requests.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Benchmark overview resampling (`AVERAGE`, `GAUSS`, `RMS`, `MODE`) and `PREDICTOR=2/3` + `ZSTD` vs. `LERC` compression across real DEM, multispectral, and land-cover datasets and share reproducible trade-off tables.
+- Test `RelateNG` / `OverlayNG` predicates (`Covers` vs. `Contains`, `MakeValid`) on messy national boundary or parcel datasets and report precision-model edge cases.
+- Document practical `/vsicurl/` tuning workflows (`GDAL_HTTP_MULTIRANGE`, `CPL_VSIL_CURL_CACHE_SIZE`, `GDAL_DISABLE_READDIR_ON_OPEN`) for public COG and GeoParquet archives.
+
+### Contribution Topics for Developers
+
+- Implement or optimize SIMD paths (AVX2/NEON) in `GDALWarpKernel` resampling filters (`alg/gdalwarpkernel.cpp`) and TIFF `PREDICTOR=3` byte-shuffling codecs.
+- Contribute test coverage and edge-case fixes in GEOS `RelateNG`, `OverlayNG`, and `ConstrainedDelaunayTriangulator` (for example, `libgeos/geos#1515`, `#1594`, and `#1671` in @sec-app-bugs).
+- Add explicit `Z`/`M` ordinate propagation documentation and unit tests across GEOS C API functions (`libgeos/geos#1387`, `#1425`).
+- Improve VSI `/vsicurl/` error diagnostics for remote SQLite/GeoPackage files (`OSGeo/gdal#15784`) and expand zero-copy GeoArrow streaming support across vector drivers.
+
+## References and Learning Resources
+
+### Primary Sources
+
+- [OGC Simple Feature Access -- Part 1: Common Architecture](https://www.ogc.org/standard/sfa/) [@ogc_sfa]
+- [Egenhofer & Franzosa (1991): Point-set topological spatial relations](https://www.tandfonline.com/doi/abs/10.1080/02693799108927841) [@egenhofer1991]
+- [Leutenegger, Lopez, & Edgington (1997): STR R-tree Packing](https://ieeexplore.ieee.org/document/582015) [@leutenegger1997]
+- [Hobby (1999): Practical segment intersection with finite precision output (Snap Rounding)](https://www.sciencedirect.com/science/article/pii/S0925772199000218) [@hobby1999]
+- [OGC Cloud Optimized GeoTIFF (COG) Standard 1.0](https://www.ogc.org/standard/cog/) [@ogc_cog]
+- [GeoParquet Specification](https://geoparquet.org/) [@geoparquet_spec]
+- [Esri LERC Compression Repository](https://github.com/Esri/lerc) [@lerc_repo]
+
+### Wikipedia
+
+- [Simple Features](https://en.wikipedia.org/wiki/Simple_Features)
+- [DE-9IM](https://en.wikipedia.org/wiki/DE-9IM)
+- [Computational geometry](https://en.wikipedia.org/wiki/Computational_geometry)
+- [R-tree](https://en.wikipedia.org/wiki/R-tree)
+- [Doubly connected edge list](https://en.wikipedia.org/wiki/Doubly_connected_edge_list)
+- [Nyquist-Shannon sampling theorem](https://en.wikipedia.org/wiki/Nyquist%E2%80%93Shannon_sampling_theorem)
+- [Image scaling](https://en.wikipedia.org/wiki/Image_scaling)
+- [Lanczos resampling](https://en.wikipedia.org/wiki/Lanczos_resampling)
+- [Data compression](https://en.wikipedia.org/wiki/Data_compression)
+
+### YouTube Videos
+
+- [Top 10 Shapely Operations in Python (with Real OpenStreetMap Data)](https://www.youtube.com/watch?v=OutYkbfLQ38)
+- [Spatial, high dimensional, temporal data indexing and querying](https://www.youtube.com/watch?v=MFvLeoA4KDs)
+- [Lanczos Resampling Digital Signal Image Processing - Aditya Mittal - AcmeTutor - Sinc function](https://www.youtube.com/watch?v=62nPlSZszOg)
+- [Medical Signals #007 - Aliasing in Signal Processing: Nyquist Theorem & Sampling Explained](https://www.youtube.com/watch?v=jq78fsNLcQY)
+- [FOSS4G - Cloud optimized formats for rasters and vectors explained](https://www.youtube.com/watch?v=hnWkbMBdhyg)

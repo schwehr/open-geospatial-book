@@ -1,0 +1,202 @@
+{
+  "repo": "https://github.com/schwehr/gdal-autotest2",
+  "excluded_paths": [
+    "cpp/third_party/kakadu (strict no-source-inspection policy)"
+  ],
+  "totals": {
+    "python_gdrivers": {
+      "files": 27,
+      "lines": 28701,
+      "tests": 705,
+      "asserts": 3678,
+      "fuzzers": 0,
+      "skips": 23
+    },
+    "python_ogr": {
+      "files": 18,
+      "lines": 55307,
+      "tests": 1112,
+      "asserts": 7095,
+      "fuzzers": 0,
+      "skips": 49
+    },
+    "cpp_frmts": {
+      "files": 212,
+      "lines": 138146,
+      "tests": 1330,
+      "asserts": 23489,
+      "fuzzers": 15,
+      "skips": 0
+    },
+    "cpp_ogr": {
+      "files": 241,
+      "lines": 155513,
+      "tests": 1881,
+      "asserts": 28989,
+      "fuzzers": 15,
+      "skips": 0
+    },
+    "cpp_fuzzers": {
+      "files": 6,
+      "lines": 430,
+      "tests": 4,
+      "asserts": 3,
+      "fuzzers": 0,
+      "skips": 0
+    }
+  },
+  "jp2kak_evidence": {
+    "python_file": "python/gdrivers/jp2kak_test.py",
+    "python_stats": {
+      "bytes": 9440,
+      "lines": 251,
+      "py_tests": 0,
+      "cc_tests": 0,
+      "asserts": 3,
+      "skips": 0,
+      "xfails": 0,
+      "todos": 5,
+      "is_fuzzer": false
+    },
+    "cpp_files": {
+      "cpp/frmts/jp2kak/jp2kak_test.cc": {
+        "bytes": 6060,
+        "lines": 175,
+        "py_tests": 0,
+        "cc_tests": 4,
+        "asserts": 31,
+        "skips": 0,
+        "xfails": 0,
+        "todos": 1,
+        "is_fuzzer": false
+      },
+      "cpp/frmts/jp2kak/jp2kakdataset_fuzzer.cc": {
+        "bytes": 1600,
+        "lines": 49,
+        "py_tests": 0,
+        "cc_tests": 0,
+        "asserts": 0,
+        "skips": 0,
+        "xfails": 0,
+        "todos": 0,
+        "is_fuzzer": true
+      },
+      "cpp/frmts/jp2kak/jp2kakdataset_test.cc": {
+        "bytes": 75578,
+        "lines": 1868,
+        "py_tests": 0,
+        "cc_tests": 14,
+        "asserts": 339,
+        "skips": 0,
+        "xfails": 0,
+        "todos": 1,
+        "is_fuzzer": false
+      },
+      "cpp/frmts/jp2kak/jp2kakdrivercore_test.cc": {
+        "bytes": 7906,
+        "lines": 192,
+        "py_tests": 0,
+        "cc_tests": 5,
+        "asserts": 34,
+        "skips": 0,
+        "xfails": 0,
+        "todos": 0,
+        "is_fuzzer": false
+      }
+    },
+    "key_findings": [
+      "Requires C++ exceptions (-fexceptions) because Kakadu APIs throw kdu_exception / JP2KAKException.",
+      "USE_JPIP and JP2KAK_THREADS (>0) are compiled out in google3 builds.",
+      "Upstream GDAL catch(...) blocks at jp2kakdataset.cpp:721 (malformed J2K_SUBFILE:) and jp2kakdataset.cpp:2534 (invalid creation parameter) leak poRawInput / oCodeStream, requiring absl::LeakCheckDisabler.",
+      "FailingReadBand test notes an infinite while(true) loop risk on persistent source read failures inside JP2KAKCreateCopy_WriteTile.",
+      "Create() is unimplemented (fails explicitly); only CreateCopy() is supported.",
+      "GDT_Float64 is unsupported (fails in strict mode, warns in non-strict mode).",
+      "x86_64 vs ARM64 lossy CreateCopy checksums diverge ([22001, 21421, 22090] vs [22021, 21823, 22165]).",
+      "Signed 32-bit offset overflow caveat noted around neg_off = (-1 << 31).",
+      "Dedicated fuzzer exists: cpp/frmts/jp2kak/jp2kakdataset_fuzzer.cc (49 lines).",
+      "Reports BOTH DCAP_RASTER=YES and DCAP_VECTOR=YES (GMLJP2 vector/annotation boxes)."
+    ]
+  },
+  "leak_and_bug_highlights": {
+    "cpp/frmts/aigrid/aigdataset_test.cc": {
+      "leaks": 1,
+      "bug_mentions": 0
+    },
+    "cpp/frmts/grib/degrib/degrib2_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 3
+    },
+    "cpp/frmts/grib/g2clib/comunpack_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 11
+    },
+    "cpp/frmts/grib/g2clib/g2_addfield_test.cc": {
+      "leaks": 3,
+      "bug_mentions": 0
+    },
+    "cpp/frmts/grib/g2clib/g2_addgrid_test.cc": {
+      "leaks": 2,
+      "bug_mentions": 1
+    },
+    "cpp/frmts/grib/g2clib/g2_unpack3_test.cc": {
+      "leaks": 2,
+      "bug_mentions": 0
+    },
+    "cpp/frmts/grib/gribdataset_fuzz_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 6
+    },
+    "cpp/frmts/gtiff/gtiffdataset_read_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 4
+    },
+    "cpp/frmts/hdf4/hdf4dataset_fuzz_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 6
+    },
+    "cpp/frmts/hdf4/hdf_eos/gdapi_test.cc": {
+      "leaks": 2,
+      "bug_mentions": 0
+    },
+    "cpp/frmts/hfa/hfafield_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 3
+    },
+    "cpp/frmts/jp2kak/jp2kakdataset_test.cc": {
+      "leaks": 3,
+      "bug_mentions": 2
+    },
+    "cpp/frmts/png/pngdataset_fuzz_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 3
+    },
+    "cpp/frmts/raw/ehdrdataset_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 6
+    },
+    "cpp/frmts/raw/envidataset_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 5
+    },
+    "cpp/frmts/zarr/zarr_array_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 3
+    },
+    "cpp/ogr/ogrsf_frmts/mitab/mitab_datfile_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 3
+    },
+    "cpp/ogr/ogrsf_frmts/openfilegdb/filegdbindex_write_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 3
+    },
+    "cpp/ogr/ogrsf_frmts/shape/shapedatasource_fuzz_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 10
+    },
+    "cpp/ogr/ogrsf_frmts/vrt/ogrvrtlayer_test.cc": {
+      "leaks": 0,
+      "bug_mentions": 3
+    }
+  }
+}

@@ -1,0 +1,289 @@
+# End-to-End Stack Integration: PROJ, GEOS, and GDAL {#sec-stack-integration}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Expert | **Perspectives:** User / Contributor | **Scope:** Production pipelines uniting PROJ 9.x, GEOS 3.x, and GDAL 3.13, cross-library debugging, and zero-copy performance engineering
+:::
+
+Real geospatial systems rarely exercise PROJ, GEOS, or GDAL in isolation. A cloud imagery pipeline streams GeoTIFF tiles over HTTPS via GDAL's virtual filesystem, discovers dynamic-datum coordinate pipelines in PROJ, resamples pixels in GDAL's warper, clips footprints or cleans polygonal mosaics in GEOS, and writes columnar outputs back through GDAL's Apache Arrow interface. Understanding how data, coordinate metadata, and memory buffers cross those two library boundaries is what separates fragile scripts from deterministic, high-throughput engineering.
+
+## The Integration Boundary: Data Flow Across PROJ, GEOS, and GDAL [Intermediate]
+
+At runtime, the three core C/C++ libraries form a strict separation of concerns (`@sec-stack-overview`, `@sec-gdal-internals`):
+
+1. **GDAL/OGR (`libgdal`)** owns container parsing, virtual filesystems (`/vsicurl/`, `/vsis3/`, `/vsizip/`), raster block caching (`GDALRasterBlock`), multi-threaded image warping (`GDALWarpOperation`), and feature/columnar I/O (`OGRLayer`).
+2. **PROJ (`libproj`)** owns ISO 19111 coordinate reference system (CRS) modeling [@iso19111], late-binding transformation discovery against `proj.db`, time-dependent dynamic datum shifts, and vectorized coordinate evaluation (`proj_trans_generic`).
+3. **GEOS (`libgeos_c`)** owns planar computational geometry [@ogc_sfa]: OGC DE-9IM predicates (`RelateNG`), snap-rounded boolean overlays (`OverlayNG`), spatial indexing (`GEOSSTRtree`, `GEOSPreparedGeometry`), and topological coverage cleaning (`CoverageCleaner`).
+
+Notice what does **not** happen automatically: **PROJ** knows nothing about raster grids or polygon winding rules; **GEOS** operates strictly in a 2D Cartesian plane (ignoring ellipsoidal curvature and CRS axis order); and **GDAL** bridges them by constructing `OGRProjCT` transforms on the coordinate side and calling `OGRGeometry::exportToGEOS` / `OGRGeometryFactory::createFromGEOS` on the geometry side.
+
+| Boundary | Bridge Mechanism | Primary State Transferred | Common Failure Mode |
+|---|---|---|---|
+| GDAL $\rightarrow$ PROJ | `OGRSpatialReference` + `OGRProjCT` (`ogr/ogrct.cpp`) | WKT2 / PROJJSON / `AUTH:CODE`, `CoordinateEpoch`, axis-order mapping | Silent axis swap (`lat,lon` vs `lon,lat`), missing `proj.db`, ignored dynamic epoch |
+| GDAL $\rightarrow$ GEOS | `exportToGEOS()` / `createFromGEOS()` (`ogr/ogrgeometry.cpp`) | WKB byte stream (`GEOSGeomFromWKB_buf_r`) or direct coordinate copies | Repeated WKB serialization overhead, invalid rings, precision loss |
+| GDAL $\rightarrow$ Arrow / Shapely | RFC 86 `OGRLayer::GetArrowStream()` (`ogr/ogr_recordbatch.h`) | Zero-copy `ArrowSchema` + `ArrowArray` columnar record batches | Schema drift across batches, WKB vs GeoArrow encoding mismatch |
+| Raster $\leftrightarrow$ Vector | `GDALRasterize` / `GDALPolygonize` (`alg/`) | Affine `GeoTransform`, `AREA_OR_POINT`, pixel burn/connectivity masks | Half-pixel shift (`PixelIsArea` vs `PixelIsPoint`), 8-connected bowties |
+
+## Workflow 1: Cloud-Native Dynamic-Datum Raster Mosaic [Intermediate to Advanced]
+
+Consider a production Earth-observation ingestion workflow: assembling dozens of cloud-hosted Cloud-Optimized GeoTIFFs (COGs) indexed in a Spatio-Temporal Asset Catalog (STAC) over `/vsicurl/`, transforming coordinates from a modern dynamic global reference frame (`ITRF2014` or `WGS 84 (G2139)` at acquisition epoch $t_{\text{src}} = 2024.5$) into a regional static or plate-fixed datum (such as `NAD83(2011)` or `ETRS89` at reference epoch $t_{\text{dst}} = 2010.0$), and publishing the output either as a ZSTD-compressed `COG` or a `GTI` virtual mosaic.
+
+### Step 1: Cloud-Native Discovery (`STACIT` and `GTI`)
+
+Rather than downloading entire archives, GDAL discovers remote scenes from either a STAC API `ItemCollection` via the `STACIT` driver or a STAC GeoParquet catalog via the `GTI` (GDAL Raster Tile Index, added in GDAL 3.9 with STAC GeoParquet support in GDAL 3.10) driver [@gdal_docs]:
+
+```bash
+# Disable sidecar directory listings on object stores to eliminate wasted HTTP LIST/HEAD calls
+export GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR
+export CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.tiff,.parquet,.json"
+export GDAL_HTTP_MULTIPLEX=YES
+export GDAL_HTTP_MERGE_CONSECUTIVE_RANGES=YES
+
+# Inspect a remote STAC GeoParquet catalog directly as a virtual mosaic (GDAL >= 3.10)
+gdalinfo "GTI:/vsicurl/https://example.org/catalog/sentinel2_items.parquet"
+
+# Or generate a local STAC-GeoParquet tile index from existing COGs (GDAL >= 3.13)
+gdal raster index --profile STAC-GeoParquet \
+  --output-format Parquet \
+  sentinel2_index.parquet /vsis3/my-bucket/scenes/*.tif
+```
+
+Choosing between `VRT` and `GTI` follows a clear scaling rule (`@sec-conclusion`): `VRT` parses an XML DOM into memory and works well up to roughly $5{,}000$ tiles, whereas `GTI` delegates spatial filtering to an indexed vector layer (`GPKG`, `FlatGeobuf`, `PostGIS`, or `Parquet`) and scales to hundreds of thousands of scenes with z-order compositing and mask/alpha band support.
+
+### Step 2: Dynamic-Datum Epoch Normalization via PROJ 9.x
+
+Modern GNSS-georeferenced imagery lives in dynamic global frames where tectonic plate motion shifts coordinates by $2$ to $7\text{ cm yr}^{-1}$. In PROJ's ISO 19111 model (`@sec-foundations-geodesy`, `@sec-proj-user`), a time-dependent transformation chains a frame shift with a kinematic velocity model:
+
+$$
+\mathbf{X}(t_{\text{dst}}) = \mathbf{X}(t_{\text{src}}) + (t_{\text{dst}} - t_{\text{src}})\,\dot{\mathbf{X}} + \mathbf{T}(t) + s(t)\mathbf{X}(t_{\text{src}}) + \mathbf{R}(t)\mathbf{X}(t_{\text{src}})
+$$
+
+where $\mathbf{T}(t)$, $s(t)$, and $\mathbf{R}(t)$ are epoch-evaluated translation, scale, and rotation terms from the 14-parameter Helmert model. Before invoking `gdalwarp`, always inspect the exact candidate operation PROJ selects using `projinfo`:
+
+```bash
+# Inspect coordinate transformation between dynamic ITRF2014 (2024.5) and NAD83(2011) (2010.0)
+projinfo -s "EPSG:9000" -t "EPSG:6318" \
+  --s_epoch 2024.5 --t_epoch 2010.0 \
+  --spatial-test intersects -o PROJ
+```
+
+Prior to PROJ 9.4, GDAL's `-s_coord_epoch` and `-t_coord_epoch` flags were mutually exclusive due to lack of support for transformations between two dynamic CRSs. With PROJ 9.4+ and GDAL 3.9+, both epochs can be supplied simultaneously on `gdalwarp`, or overridden deterministically with `-ct` (making sure to include `+step +proj=axisswap +order=2,1` when the source or target CRS uses northing/easting axis order).
+
+### Step 3: Warping Geometry (`SOURCE_EXTRA`) and Resampling Kernels
+
+Inside `GDALWarpOperation::ChunkAndWarpMulti` (`alg/gdalwarpoperation.cpp`), GDAL splits the output raster into memory-bounded chunks, maps each output chunk corner and grid sample backward into source pixel space via `GDALGenImgProjTransform` $\rightarrow$ `OGRProjCT::Transform` $\rightarrow$ `proj_trans_generic`, and reads a rectangular source window.
+
+Two subtle artifacts appear along curved reprojection boundaries and sharp edges (`@sec-foundations-compgeom-signal`):
+
+1. **Missing border pixels (`SOURCE_EXTRA`)**: When a projection boundary curves sharply (for example, UTM $\leftrightarrow$ polar stereographic or rotated aerial frames), the bounding rectangle of transformed chunk corners can underestimate the interior excursion of the inverse transform, leaving black triangular seams at chunk edges. Setting `-wo SOURCE_EXTRA=5` (an integer margin in `alg/gdalwarpoperation.cpp`) expands the source read window by 5 pixels in every direction so resampling kernels always find valid neighbors.
+2. **Kernel selection (`bilinear` vs. `lanczos` vs. `near`)**:
+   - Use **`-r near`** strictly for categorical/class-ID bands (land cover, masks) where blending values creates invalid class numbers.
+   - Use **`-r bilinear`** for continuous DEMs, SAR backscatter, or data adjacent to sharp `NoData` coastlines where ringing must be avoided.
+   - Use **`-r lanczos`** (6-lobe windowed sinc filter, $a = 3$) for high-frequency optical imagery when sharpening visual contrast, accepting slight Gibbs overshoot near step discontinuities.
+
+### Step 4: Publishing as ZSTD `COG` (or `GTI`)
+
+Combining STAC/GTI input, explicit epoch transformation, `SOURCE_EXTRA`, and Tier S `COG` creation options (`@sec-conclusion`) yields a single reproducible pipeline:
+
+```bash
+gdalwarp \
+  -s_srs "EPSG:32610" -s_coord_epoch 2024.5 \
+  -t_srs "EPSG:6339" -t_coord_epoch 2010.0 \
+  -r bilinear \
+  -wo SOURCE_EXTRA=5 \
+  -wo NUM_THREADS=ALL_CPUS \
+  -wm 1024 \
+  -dstnodata 0 \
+  -of COG \
+  -co COMPRESS=ZSTD \
+  -co LEVEL=9 \
+  -co PREDICTOR=YES \
+  -co BLOCKSIZE=512 \
+  -co OVERVIEWS=AUTO \
+  -co RESAMPLING=BILINEAR \
+  -co SPARSE_OK=TRUE \
+  -co BIGTIFF=IF_SAFER \
+  -co NUM_THREADS=ALL_CPUS \
+  "GTI:/vsicurl/https://example.org/catalog/sentinel2_items.parquet" \
+  mosaic_nad83_zstd.tif
+```
+
+In GDAL 3.11+, the unified CLI (`gdal raster pipeline`) expresses the same pattern as composable steps (`read` $\rightarrow$ `reproject` $\rightarrow$ `write`), and `gdal raster index` can catalog thousands of resulting COGs into a single `.gti.gpkg` or `.gti.fgb` virtual mosaic with zero pixel duplication.
+
+## Workflow 2: Columnar Vector Analytics Pipeline [Advanced]
+
+Traditional vector pipelines serialize every feature row-by-row across the C++/Python boundary (`GetNextFeature`), paying $O(N_{\text{features}} \times N_{\text{fields}})$ FFI call overhead (`@sec-gdal-internals`). Modern analytical workflows eliminate that bottleneck by combining **GeoParquet**, GDAL's **RFC 86 Apache Arrow stream** [@gdal_rfcs], and **GEOS 3.14+ / Shapely 2.x** vectorized geometry operations.
+
+### Step 1: Preparing Spatially Sorted GeoParquet
+
+Spatial filtering over cloud-hosted GeoParquet relies on row-group min/max statistics. When writing GeoParquet with GDAL >= 3.9, enable `WRITE_COVERING_BBOX=YES` and `SORT_BY_BBOX=YES` [@geoparquet_spec]:
+
+```bash
+ogr2ogr -f Parquet parcels_sorted.parquet raw_parcels.gpkg \
+  -lco COMPRESSION=ZSTD \
+  -lco ROW_GROUP_SIZE=65536 \
+  -lco GEOMETRY_ENCODING=WKB \
+  -lco WRITE_COVERING_BBOX=YES \
+  -lco SORT_BY_BBOX=YES
+```
+
+Note the documented engineering trade-off in GDAL's Parquet driver (`doc/source/drivers/vector/parquet.rst`): enabling `SORT_BY_BBOX=YES` creates a temporary GeoPackage in the destination directory to sort features spatially before writing Parquet row groups, trading temporary disk space and write time for orders-of-magnitude faster bounding-box pruning during downstream queries.
+
+### Step 2: Zero-Copy Streaming via RFC 86 (`GetArrowStream`)
+
+GDAL RFC 86 added `OGRLayer::GetArrowStream(struct ArrowArrayStream* out_stream, CSLConstList papszOptions)` (C API `OGR_L_GetArrowStream` in `ogr/ogr_recordbatch.h`) implementing the Apache Arrow C Stream interface [@apache_arrow]. Instead of allocating millions of `OGRFeature` objects, the Parquet driver yields contiguous `ArrowArray` batches of attribute columns and binary WKB buffers directly to Arrow-native consumers (`pyogrio`, `GeoArrow`, `DuckDB`, `Polars`):
+
+```python
+import pyogrio
+import shapely
+from shapely import coverage_clean, is_valid_coverage
+
+# 1. Stream spatially filtered GeoParquet via GDAL RFC 86 Arrow interface
+#    bbox predicate prunes Parquet row groups using covering_bbox metadata
+gdf = pyogrio.read_dataframe(
+    "parcels_sorted.parquet",
+    bbox=(-122.52, 37.70, -122.35, 37.82),
+    use_arrow=True,
+)
+
+# 2. Vectorized GEOS PreparedGeometry filtering (builds MCIndex once on zone polygon)
+study_zone = shapely.from_wkt("POLYGON((-122.5 37.72, -122.38 37.72, -122.38 37.80, -122.5 37.80, -122.5 37.72))")
+shapely.prepare(study_zone)
+mask = shapely.intersects(study_zone, gdf.geometry.to_numpy())
+subset = gdf.loc[mask].copy()
+
+# 3. Snap-rounded OverlayNG precision enforcement + GEOS CoverageCleaner (GEOS >= 3.14)
+snapped = shapely.set_precision(subset.geometry.to_numpy(), grid_size=1e-7)
+cleaned = coverage_clean(snapped, snapping_distance=1e-6, gap_maximum_width=1e-4)
+assert is_valid_coverage(cleaned)
+subset["geometry"] = cleaned
+```
+
+Under the hood, Shapely invokes three distinct GEOS subsystems (`@sec-geos-user`, `@sec-geos-contributor`):
+
+- **`GEOSPrepare_r`**: Constructs an internal segment index (`MCIndex` / `STRtree`) on `study_zone`, reducing $M$ polygon-polygon intersection tests against a $V$-vertex boundary from $O(M \cdot V)$ to $O(M \log V)$.
+- **`OverlayNG` (`GEOSGeom_setPrecision_r`)**: Evaluates snap-rounded planar intersections on a uniform precision grid, eliminating floating-point robustness failures (`TopologyException`) on near-collinear edges.
+- **`CoverageCleaner` (`GEOSCoverageCleanWithParams_r`, added in GEOS 3.14)**: Repairs shared-edge gaps (`GEOSCoverageCleanParams_setGapMaximumWidth_r`) and sliver overlaps (`GEOSCoverageCleanParams_setOverlapMergeStrategy_r` supporting `GEOS_MERGE_LONGEST_BORDER`, `GEOS_MERGE_MAX_AREA`, `GEOS_MERGE_MIN_AREA`, and `GEOS_MERGE_MIN_INDEX`) across an entire polygonal tessellation in one topological pass, validated afterward by `GEOSCoverageIsValid_r`.
+
+### Step 3: Materializing to `GPKG` or `FlatGeobuf`
+
+Write the topologically clean dataset back through Arrow (`use_arrow=True`) into `GPKG` for desktop GIS editing (`SPATIAL_INDEX=YES`, `ADD_GPKG_OGR_CONTENTS=YES`) or `FlatGeobuf` for zero-server HTTP range-request web streaming (`@sec-conclusion`).
+
+## Workflow 3: The Raster-Vector Bridge [Intermediate to Advanced]
+
+Moving across the raster-vector boundary is the single most common source of subtle half-pixel shifts and invalid polygons in geospatial pipelines.
+
+### Pixel-Center vs. Pixel-Area (`AREA_OR_POINT`) Alignment
+
+GDAL models every georeferenced grid with a 6-element affine `GeoTransform` $[g_0, g_1, g_2, g_3, g_4, g_5]$ mapping column $c$ and row $r$ to map coordinates $(x, y)$:
+
+$$
+\begin{aligned}
+x(c, r) &= g_0 + c\,g_1 + r\,g_2 \\
+y(c, r) &= g_3 + c\,g_4 + r\,g_5
+\end{aligned}
+$$
+
+By GDAL convention (`RFC 33`), $(g_0, g_3)$ is **always the outer top-left corner** of pixel $(0, 0)$ (`PixelIsArea`), so the **center** of pixel $(c, r)$ lies at $(c + 0.5, r + 0.5)$:
+
+$$
+x_{\text{center}}(c, r) = g_0 + (c + 0.5)\,g_1 + (r + 0.5)\,g_2, \quad y_{\text{center}}(c, r) = g_3 + (c + 0.5)\,g_4 + (r + 0.5)\,g_5
+$$
+
+When a GeoTIFF specifies `GTRasterTypeGeoKey = RasterPixelIsPoint` (reported by GDAL as metadata `AREA_OR_POINT=Point`), its tie point refers to the pixel **center** rather than the top-left corner. Per GDAL RFC 33 (`frmts/gtiff/geotiff.cpp`), GDAL automatically shifts the read tie point by $-0.5$ pixels on open (and $+0.5$ pixels on write) unless `GTIFF_POINT_GEO_IGNORE=TRUE` is set. Mixing a `Point`-referenced DEM whose metadata lost `AREA_OR_POINT=Point` with an `Area`-referenced imagery raster creates a systematic $\frac{1}{2}\Delta x$ shift across every derived slope, contour, and rasterized mask.
+
+### Rasterizing Vector Masks and Polygonizing Rasters
+
+When burning vector masks onto a target raster grid (`gdal vector rasterize` or `gdal_rasterize`), enforce grid alignment explicitly so no resampling step is needed later:
+
+```bash
+# Burn vector mask aligned pixel-for-pixel to an existing reference COG
+gdal vector rasterize \
+  --like reference_scene.tif \
+  --burn 1 \
+  --output-data-type Byte \
+  --nodata 0 \
+  --co COMPRESS=ZSTD --co TILED=YES \
+  study_parcels.gpkg study_mask.tif
+```
+
+Key invariants across the bridge:
+
+1. **Pixel-center vs. `--all-touched`**: By default, `GDALRasterize` (`alg/llrasterize.cpp`) burns a pixel only if its center falls inside a polygon (or on the scanline render path). Pass `--all-touched` (`ALL_TOUCHED=TRUE`) when building conservative buffer/exclusion masks so thin lines or sub-pixel slivers are never dropped.
+2. **4-connectivity vs. 8-connectivity in `GDALPolygonize`**: `gdal raster polygonize` defaults to **4-connectivity** (edge-adjacent pixels form a polygon), guaranteeing OGC-valid simple rings. Enabling `--connect-diagonal-pixels` (8-connectivity) merges diagonally touching pixels at a single corner vertex, which creates self-touching rings ("bowties") that fail `GEOSIsValid_r` until normalized with `GEOSMakeValid_r` (or `ST_MakeValid`).
+3. **Exact fractional zonal weights**: Standard binary rasterization introduces stair-step area bias on coarse grids. Since **GEOS 3.14**, `GEOSGridIntersectionFractions_r` computes the exact $[0, 1]$ area fraction of each grid cell covered by a vector polygon, enabling unbiased area-weighted zonal statistics directly in C/Python without supersampling.
+
+## Cross-Library Debugging and Performance Profiling [Expert]
+
+When a pipeline fails silently -- slow cloud reads, wrong datum shifts, or a segfault inside a C extension -- enable diagnostic tracing across all three layers simultaneously:
+
+```bash
+# GDAL core, VSI virtual filesystem, and warp diagnostics
+export CPL_DEBUG=ON                 # or specific prefix: CPL_DEBUG=GDALWarp
+export CPL_TIMESTAMP=ON
+export CPL_CURL_VERBOSE=YES         # traces HTTP Range headers, redirects, TLS errors
+
+# PROJ database lookup, grid download, and pipeline selection diagnostics
+export PROJ_DEBUG=3                 # 0=none, 1=errors, 2=debug (ON), 3=verbose, 4=very verbose
+export PROJ_NETWORK=ON              # verify whether missing grids trigger CDN fetches
+```
+
+### Reading a Cross-Library `gdb` / `lldb` Backtrace
+
+When debugging crashes or deadlocks in native extensions, inspect symbol boundaries across `libgdal.so`, `libproj.so`, and `libgeos_c.so`. A typical coordinate-transformation fault inside raster warping traverses:
+
+```text
+#0  proj_trans_generic (...)                         at libproj.so (PROJ/src/4D_api.cpp)
+#1  OGRProjCT::TransformWithErrorCodes (...)         at libgdal.so (gdal/ogr/ogrct.cpp)
+#2  GDALGenImgProjTransform (...)                    at libgdal.so (gdal/alg/gdaltransformer.cpp)
+#3  GDALWarpOperation::ChunkAndWarpMulti (...)       at libgdal.so (gdal/alg/gdalwarpoperation.cpp)
+```
+
+Similarly, a GEOS topological exception triggered from OGR passes through `OGRGeometry::exportToGEOS(hGEOSCtxt)` (`gdal/ogr/ogrgeometry.cpp`), enters `libgeos_c` (`GEOSIntersection_r` / `GEOSCoverageCleanWithParams_r`), catches any C++ `GEOSException` inside the `GEOSContextHandle_t` error callback, and returns via `OGRGeometryFactory::createFromGEOS`. Never share a single `GEOSContextHandle_t` or `PJ_CONTEXT*` across unsynchronized worker threads (`@sec-proj-contributor`, `@sec-geos-contributor`).
+
+### High-Impact Performance Profiling Checklist
+
+| Bottleneck | Diagnostic Signal | Verified Optimization |
+|---|---|---|
+| Repeated WKT/WKB parsing across FFI | High CPU in `OGRGeometry::importFromWkb` / `GEOSWKBReader_read_r` | Stream batches via RFC 86 `OGRLayer::GetArrowStream` (`use_arrow=True`) instead of `GetNextFeature` loops |
+| Raster block cache thrashing in `gdalwarp` | `GDALWarp` re-reading identical tiles in `CPL_DEBUG=ON` | Raise `GDAL_CACHEMAX` (e.g., `GDAL_CACHEMAX=1GB` or `20%` in GDAL 3.11+) and match warp memory (`-wm`) |
+| Quadratic point-in-polygon joins | `O(M * V)` CPU saturation inside `GEOSIntersects_r` | Call `GEOSPrepare_r` once on static geometries; query with `GEOSPreparedIntersects_r` / `GEOSPreparedContainsXY_r` |
+| Serial cloud HTTP latency | Sequential 200 ms HTTP GETs in `CPL_CURL_VERBOSE=YES` | Set `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR`, `GDAL_HTTP_MULTIPLEX=YES`, `GDAL_NUM_THREADS=ALL_CPUS` |
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Publish reproducible end-to-end benchmarks comparing `GetNextFeature` loops against RFC 86 Arrow streaming (`pyogrio`/`duckdb`) on real multi-million-row `GeoParquet` and `GPKG` datasets.
+- Document dynamic-datum transformation edge cases (for example, `ITRF2020` $\leftrightarrow$ regional tectonic frames) with concrete `projinfo` and `gdalwarp` verification checks.
+- Test GDAL 3.11+ `gdal raster pipeline` and `gdal vector pipeline` equivalents of classic `gdalwarp`/`ogr2ogr` scripts and report missing options or usability gaps.
+- Verify `AREA_OR_POINT=Point` preservation across format conversions (`GTiff` $\leftrightarrow$ `COG` $\leftrightarrow$ `Zarr` $\leftrightarrow$ `netCDF`) on public DEM archives.
+
+### Contribution Topics for Developers
+
+- Implement native GeoArrow (`GEOARROW` struct) zero-copy geometry ingestion in downstream Python, R, and Rust bindings so `OGR_L_GetArrowStream` avoids WKB decoding altogether.
+- Expose GEOS 3.14+ `GEOSCoverageCleanWithParams_r` and `GEOSGridIntersectionFractions_r` in higher-level GDAL/OGR utilities and `gdal vector` pipeline steps.
+- Optimize `GTI` and `STACIT` asynchronous tile pre-fetching over `/vsicurl/` when `GDAL_NUM_THREADS=ALL_CPUS` is active.
+- Expand cross-library integration tests in `gdal/autotest` covering dual dynamic epochs (`-s_coord_epoch` + `-t_coord_epoch`) and `SOURCE_EXTRA` edge cases.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL 3.13 Documentation](https://gdal.org/en/stable/)
+- [GDAL RFC 86: Column-oriented read API for vector layers](https://gdal.org/en/stable/development/rfc/rfc86_column_oriented_api.html)
+- [GDAL RFC 33: GTiff - Fixing PixelIsPoint Interpretation](https://gdal.org/en/stable/development/rfc/rfc33_gtiff_pixelispoint.html)
+- [GDAL GTI (Raster Tile Index) Driver Documentation](https://gdal.org/en/stable/drivers/raster/gti.html)
+- [PROJ 9.x Documentation and Environment Variables](https://proj.org/en/stable/usage/environmentvars.html)
+- [GEOS C API (`geos_c.h`) Documentation](https://libgeos.org/doxygen/geos__c_8h.html)
+
+### Wikipedia
+- [GDAL](https://en.wikipedia.org/wiki/GDAL)
+- [PROJ](https://en.wikipedia.org/wiki/PROJ)
+- [Apache Parquet](https://en.wikipedia.org/wiki/Apache_Parquet)
+- [Geographic information system](https://en.wikipedia.org/wiki/Geographic_information_system)
+
+### YouTube Videos
+- [FOSS4G - Cloud optimized formats for rasters and vectors explained](https://www.youtube.com/watch?v=hnWkbMBdhyg)
+- [DuckDB, Apache Arrow, & the Future of Data Engineering](https://www.youtube.com/watch?v=qngRL-ozCCw)
+- [Scaling Up Data Workflows with Arrow, Parquet, and DuckDB](https://www.youtube.com/watch?v=PtQOcn_Toaw)
+- [FOSS4GE 2024 | Introduction to Vertical Coordinate Systems](https://www.youtube.com/watch?v=tELPb9G64zU)
+- [2025 FOSS4G NA | GDAL's New CLI - Dan Baston](https://www.youtube.com/watch?v=caprt4axc1U)

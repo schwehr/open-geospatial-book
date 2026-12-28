@@ -1,0 +1,72 @@
+# Verified Bugs, Errata & Discrepancies (`BUGS.md` Summary) {#sec-app-bugs}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Expert | **Perspectives:** User / Contributor / Maintainer | **Scope:** Cross-stack errata registry covering PROJ, GEOS, GDAL, standards/papers, Wikipedia, and videos
+:::
+
+While assembling and verifying this handbook on **2026-12-22**, we systematically audited upstream repositories (`OSGeo/PROJ` commit `fea3aa46`, `libgeos/geos` commit `2c43533c`, `OSGeo/gdal` commit `b4700293`), official documentation, foundational papers and standards, referenced Wikipedia articles, and referenced YouTube talks. Every **empirically verified** defect is logged with exact locations and upstream links in `BUGS.md` at the repository root and summarized below.
+
+## 1. Upstream Source Code & Documentation Bugs
+
+| ID | Target | Verified Finding | Upstream Issue |
+|---|---|---|---|
+| `BUG-001` | `OSGeo/PROJ` (`src/projections/mod_ster.cpp`) | `gs48`, `alsk`, and `gs50` reassign `P->a` without recomputing `P->ra = 1.0 / P->a`, causing forward/inverse scale mismatch | [OSGeo/PROJ#4933](https://github.com/OSGeo/PROJ/issues/4933) |
+| `BUG-002` | `OSGeo/PROJ` (`src/projections/mod_ster.cpp`) | `mil_os`, `lee_os`, and `gs48` set `P->es = 0.` without clearing `P->e = 0.` | [OSGeo/PROJ#4932](https://github.com/OSGeo/PROJ/issues/4932) |
+| `BUG-003` | `OSGeo/PROJ` (`src/projections/tmerczoned.cpp`) | `tmerczoned` ignores `+lat_0` and runs without `+width` validation | [OSGeo/PROJ#4996](https://github.com/OSGeo/PROJ/issues/4996) |
+| `BUG-004` | `OSGeo/PROJ` (`eck3`, `wag6`) | Pseudocylindrical projections accept invalid out-of-domain coordinates | [OSGeo/PROJ#5002](https://github.com/OSGeo/PROJ/issues/5002) |
+| `BUG-005` | `libgeos/geos` (`src/triangulate/polygon/ConstrainedDelaunayTriangulator.cpp`) | `triangulatePolygon` segfaults on a polygon containing an empty interior ring | [libgeos/geos#1671](https://github.com/libgeos/geos/issues/1671) |
+| `BUG-006` | `libgeos/geos` (`src/operation/relateng/`) | Empty member in `GeometryCollection` corrupts dimension in `RelateNG` | [libgeos/geos#1594](https://github.com/libgeos/geos/issues/1594) |
+| `BUG-007` | `libgeos/geos` (`TopologyPreservingSimplify`) | Stack overflow on closed `LineString` with vertices equidistant from chord | [libgeos/geos#1515](https://github.com/libgeos/geos/issues/1515) |
+| `BUG-008` | `OSGeo/gdal` (`gdal vector concat`) | Drops geometries when source layers use different geometry column names | [OSGeo/gdal#15670](https://github.com/OSGeo/gdal/issues/15670) |
+| `BUG-009` | `OSGeo/gdal` (`OpenFileGDB`) | `RollbackTransaction` fails to restore `.atx` attribute indexes | [OSGeo/gdal#15803](https://github.com/OSGeo/gdal/issues/15803) |
+| `BUG-010` | `OSGeo/gdal` (`SQLite` + `/vsicurl/`) | Opening remote SQLite DB via `/vsicurl/` fails silently without error | [OSGeo/gdal#15784](https://github.com/OSGeo/gdal/issues/15784) |
+| `BUG-011` | `OSGeo/gdal` docs (`doc/source/drivers/vector/`) | `MBTiles` omitted from Vector Drivers index despite `DCAP_VECTOR=YES` | [OSGeo/gdal#8014](https://github.com/OSGeo/gdal/issues/8014) |
+| `BUG-012` | `OSGeo/gdal` Python docs (`swig/include/gdal.i`) | Python `GCPsToGeoTransform` documentation signature mismatch | [OSGeo/gdal#11259](https://github.com/OSGeo/gdal/issues/11259) |
+| `BUG-013` | `OSGeo/PROJ` tarballs | Build instructions omitted from official release tarballs | [OSGeo/PROJ#4783](https://github.com/OSGeo/PROJ/issues/4783) |
+| `BUG-014` | `libgeos/geos` C API docs | M-coordinate fate & `GEOSCoordSeq_isCCW` edge cases under-documented | [libgeos/geos#1387](https://github.com/libgeos/geos/issues/1387), [libgeos/geos#1425](https://github.com/libgeos/geos/issues/1425) |
+
+## 2. Standards, Papers, Wikipedia, Video & Handbook Errata
+
+- **`BUG-015` (Vincenty 1975):** Iterative inverse geodesic fails to converge for nearly antipodal points; replaced in PROJ (`src/geodesic.c`) by @karney2013.
+- **`BUG-016` (Snyder 1987 & GeoTIFF 1.0):** Truncated Transverse Mercator series replaced by extended Krüger in PROJ `tmerc`; GeoTIFF 1.0 `PixelIsPoint` half-pixel ambiguity resolved in OGC GeoTIFF 1.1 (`19-008r4`).
+- **`BUG-017` (Wikipedia `GEOS`):** `https://en.wikipedia.org/wiki/GEOS` (`rev=1312570770`) is a disambiguation page and `GEOS (software library)` (`rev=980926237`) is an undeveloped stub; this handbook links `JTS Topology Suite`, `DE-9IM`, and `Simple Features` instead.
+- **`BUG-018` (Wikipedia `GDAL`):** Live article (`rev=1388548436`) still cites version `2.2.3` driver counts (154/93 vs 160/86 in 3.13) and legacy `trac.osgeo.org` URLs.
+- **`BUG-019` (Wikipedia `GeoTIFF` & `EPSG`):** `GeoTIFF` (`rev=1292507307`) has a `"Georefence"` short-description typo, an incomplete-metadata banner, and a dead FTP link; `EPSG_Geodetic_Parameter_Dataset` (`rev=1390267934`) contains a dead first PDF reference.
+- **`BUG-020` (Video `E-fdbXd606s`):** Narration calls `EPSG:4326` *"the 3D WGS84 system"*, whereas `projinfo EPSG:4326` confirms 2D `CS[ellipsoidal,2]` and `EPSG:4979` is the 3D WGS 84 geographic CRS.
+- **`BUG-021` (Conference Talk Version Drift):** Talks from 2023–2025 (`d0S2ooogwMM`, `InAo7kGhfYo`, `4OOGVIajt9Y`) predate GDAL 3.13 (`RFC 100`–`109`) and PROJ 9.8–9.9 features.
+- **`BUG-022` (Handbook `verify_book.py`):** Parallel Wikipedia `HEAD` requests triggered HTTP 429; fixed by querying the MediaWiki batch API.
+
+See `BUGS.md` in the repository root for complete reproduction steps and recommended fixes for every entry.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Improve the English Wikipedia articles for `GDAL`, `PROJ`, `GeoTIFF`, and `GEOS (software library)` with up-to-date release references, working `https://` citations, and accurate driver counts.
+- Add minimal test cases and environment reports to open upstream issues linked in `BUGS.md` (especially `OSGeo/gdal#15670`, `OSGeo/PROJ#4996`, and `libgeos/geos#1671`).
+- Report any newly discovered inconsistencies between official documentation, CLI behavior, and referenced talks or papers as new `BUG-NNN` entries.
+
+### Contribution Topics for Developers
+
+- Pick an open bug from `BUG-001` through `BUG-014` (for instance, recomputing `P->ra` in PROJ `mod_ster.cpp` or guarding empty interior rings in GEOS `ConstrainedDelaunayTriangulator`) and submit a tested upstream PR with regression tests.
+- Add regression tests in `OSGeo/PROJ/test/`, `libgeos/geos/tests/unit/`, and `OSGeo/gdal/autotest/` specifically covering `BUG-001`–`BUG-010`.
+- Build an automated `BUGS.md` issue-status checker script that queries GitHub issue states and flags resolved upstream items.
+
+## References and Learning Resources
+
+### Primary Sources
+- [OSGeo/PROJ Issue Tracker](https://github.com/OSGeo/PROJ/issues)
+- [libgeos/geos Issue Tracker](https://github.com/libgeos/geos/issues)
+- [OSGeo/gdal Issue Tracker](https://github.com/OSGeo/gdal/issues)
+- [Karney (2013): Algorithms for Geodesics](https://doi.org/10.1007/s00190-012-0578-z)
+- [OGC GeoTIFF 1.1 Standard](https://www.ogc.org/standard/geotiff/)
+
+### Wikipedia
+- [Software bug](https://en.wikipedia.org/wiki/Software_bug)
+- [Erratum](https://en.wikipedia.org/wiki/Erratum)
+- [Geodesics on an ellipsoid](https://en.wikipedia.org/wiki/Geodesics_on_an_ellipsoid)
+
+### YouTube Videos
+- [Making Fuzzing Part of Your Software Development Lifecycle](https://www.youtube.com/watch?v=eg7SiXr31Qk)
+- [Short Intro to OSS-Fuzz | How to Find and Fix Bugs in Open-Source at Scale](https://www.youtube.com/watch?v=SmH3Ys_k8vA)
+- [2023 | Introduction to Coordinate Systems - Javier Jimenez Shaw](https://www.youtube.com/watch?v=4OOGVIajt9Y)

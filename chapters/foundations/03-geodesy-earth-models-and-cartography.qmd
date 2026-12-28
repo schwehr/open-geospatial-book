@@ -1,0 +1,195 @@
+# Geodesy, Earth Models, and Cartography {#sec-foundations-geodesy}
+
+::: {.chapter-meta}
+**Level:** Beginner to Advanced | **Perspectives:** User / Contributor | **Scope:** Earth shape surfaces ($h = H + N$), ellipsoidal curvature, ECEF vs. geodetic coordinates, local datums vs. dynamic frames, WGS 84 ensemble trap, vertical grids, map projections, Web Mercator, and ellipsoidal geodesics
+:::
+
+Before a raster pixel or vector vertex can be projected onto a flat map or compared across continents, software must define *what shape the Earth has*, *where the coordinate origin and axes are anchored*, and *how height is measured*. Most multi-meter coordinate errors in geospatial pipelines stem not from software bugs, but from ignoring the distinction between ellipsoids, geoids, static datums, and dynamic terrestrial reference frames.
+
+## The Shape of the Earth: Ellipsoid, Geoid, and Topography [Beginner]
+
+Earth is neither a sphere nor a simple geometric solid. Geodesy separates Earth's geometry into three distinct physical and mathematical surfaces (Figure @fig-geodesy-projection-distortion, panel a):
+
+1. **Topographic Surface:** The physical terrain surface (mountains, valleys, ocean floor) where measurements are collected.
+2. **Geoid (Equipotential Mean Sea Level):** The gravitational equipotential surface that coincides approximately with undisturbed mean sea level extended continuously beneath the continents. Water flows downhill relative to the geoid, making **orthometric height** $H$ ("elevation above sea level") physically meaningful for hydrology and engineering.
+3. **Reference Ellipsoid:** A smooth oblate spheroid obtained by rotating an ellipse of semi-major axis $a$ (equatorial radius) and semi-minor axis $b$ (polar radius) around Earth's spin axis, parameterized by flattening $f = (a - b)/a$ and first eccentricity squared $e^2 = (a^2 - b^2)/a^2 = 2f - f^2$. GNSS receivers (GPS, Galileo, GLONASS) naturally measure **ellipsoidal height** $h$ perpendicular to the mathematical ellipsoid, *not* relative to sea level.
+
+![(a) Relationship among the reference ellipsoid, geoid undulation $N$, orthometric height $H$, and ellipsoidal height $h = H + N$. (b) Linear scale factor $k$ and area scale $k^2$ for Web Mercator (`EPSG:3857`) vs. a 6-degree UTM zone.](../../figures/fig13_geodesy_projection_distortion.png){#fig-geodesy-projection-distortion}
+
+The vertical separation between the geoid and the reference ellipsoid is the **geoid undulation** $N$ (ranging globally from roughly $-106\text{ m}$ south of India to $+85\text{ m}$ near Iceland). To a high degree of accuracy (ignoring small plumb-line curvature), the three heights obey:
+
+$$
+h = H + N \qquad \Longleftrightarrow \qquad H = h - N
+$$
+
+Confusing ellipsoidal height $h$ (`EPSG:4979`) with orthometric height $H$ (such as NAVD88 `EPSG:5703` or EGM2008 `EPSG:3855`) causes tens of meters of vertical error in LiDAR point clouds, drone photogrammetry, and flood models.
+
+## Ellipsoidal Geometry: Radii of Curvature and ECEF Coordinates [Intermediate]
+
+Unlike a sphere of constant radius $R$, an oblate ellipsoid curves more tightly near the equator than near the poles. Two principal radii of curvature at geodetic latitude $\phi$ govern ellipsoidal projections and geodesics:
+
+- **Meridional radius of curvature $M(\phi)$** (along a north-south meridian):
+  $$
+  M(\phi) = \frac{a(1 - e^2)}{(1 - e^2 \sin^2 \phi)^{3/2}}
+  $$
+- **Prime-vertical radius of curvature $N(\phi)$** (east-west normal section perpendicular to the meridian, distinct from geoid undulation $N$):
+  $$
+  N(\phi) = \frac{a}{(1 - e^2 \sin^2 \phi)^{1/2}}
+  $$
+
+For WGS 84 ($a = 6{,}378{,}137\text{ m}$, $1/f = 298.257223563$), $M(0) \approx 6{,}335{,}439\text{ m}$ while $N(0) = a = 6{,}378{,}137\text{ m}$; at the poles ($\phi = \pm 90^\circ$), $M(\pm 90^\circ) = N(\pm 90^\circ) = a^2 / b \approx 6{,}399{,}594\text{ m}$.
+
+To perform 3D datum shifts, PROJ converts geodetic coordinates $(\phi, \lambda, h)$ into 3D **Earth-Centered, Earth-Fixed (ECEF)** Cartesian coordinates $(X, Y, Z)$ (`+proj=cart` in PROJ):
+
+$$
+\begin{aligned}
+X &= \big(N(\phi) + h\big) \cos\phi \cos\lambda \\
+Y &= \big(N(\phi) + h\big) \cos\phi \sin\lambda \\
+Z &= \big(N(\phi)(1 - e^2) + h\big) \sin\phi
+\end{aligned}
+$$
+
+Notice that **geodetic latitude** $\phi$ is the angle between the equatorial plane and the *surface normal* to the ellipsoid, whereas **geocentric latitude** $\psi = \arctan\!\big((1-e^2)\tan\phi\big)$ measures the angle from the Earth's center; the two differ by up to $11.5\text{ arcminutes}$ ($\sim 21\text{ km}$ on Earth's surface) at mid-latitudes!
+
+## Datums, Plate Tectonics, Dynamic CRSs, and the WGS 84 Ensemble Trap [Intermediate]
+
+An ellipsoid defines only a *shape*; a **geodetic datum** (or Terrestrial Reference Frame) anchors that ellipsoid to Earth's center of mass, axis orientation, and scale.
+
+| Datum / Frame | Type | Reference Ellipsoid | Tectonic Plate / Epoch Behavior | Typical Divergence vs. Current ITRF |
+|---|---|---|---|---|
+| **NAD27** (`EPSG:4267`) | Local classical datum | Clarke 1866 | Fixed to North American triangulation (Meades Ranch, KS) | $10\text{--}100+\text{ m}$ distortion |
+| **NAD83(2011)** (`EPSG:6318`) | Plate-fixed static frame | GRS 80 | Fixed to North American plate; offset $\sim 2.2\text{ m}$ from geocenter | $\sim 1\text{--}2\text{ m}$ vs. ITRF2020/WGS 84 (G2139) |
+| **ETRS89** (`EPSG:4258`) | Plate-fixed static frame | GRS 80 | Fixed to stable Eurasian plate (coincided with ITRF89 at `1989.0`) | $\sim 0.8\text{ m}$ and growing $\sim 2.5\text{ cm/yr}$ |
+| **ITRF2020** (`EPSG:9989`) | Global dynamic frame | GRS 80 | Geocentric kinematic frame (`FRAMEEPOCH[2015]`); coordinates drift with plate motion | Reference standard (mm-level) |
+| **WGS 84 ensemble** (`EPSG:4326`) | Datum ensemble (6 realizations) | WGS 84 | Spans Transit (1987) through G2296; `ENSEMBLEACCURACY[2.0]` | **2.0 m null-transform ambiguity** |
+
+### The `EPSG:4326` WGS 84 Ensemble Accuracy Trap
+
+Run `projinfo EPSG:4326` and examine the WKT2:2019 output carefully:
+
+```
+GEOGCRS["WGS 84",
+    ENSEMBLE["World Geodetic System 1984 ensemble",
+        MEMBER["World Geodetic System 1984 (Transit)"],
+        MEMBER["World Geodetic System 1984 (G730)"],
+        ...
+        MEMBER["World Geodetic System 1984 (G2296)"],
+        ELLIPSOID["WGS 84",6378137,298.257223563,LENGTHUNIT["metre",1]],
+        ENSEMBLEACCURACY[2.0]],
+    CS[ellipsoidal,2], ... ID["EPSG",4326]]
+```
+
+Two critical lessons emerge from this output:
+
+1. **`EPSG:4326` is a 2D CRS, not 3D.** As noted in `BUG-020` (@sec-app-bugs), beginners sometimes assume `EPSG:4326` includes height. In reality, `EPSG:4326` has `CS[ellipsoidal,2]` (latitude, longitude only); the 3D geographic WGS 84 CRS with ellipsoidal height is **`EPSG:4979`** (`CS[ellipsoidal,3]`).
+2. **`EPSG:4326` carries a $2.0\text{ m}$ `ENSEMBLEACCURACY`.** Because `EPSG:4326` groups everything from early 1980s Transit Doppler realizations to modern millimeter-accurate GPS realizations (`G2139`, `G2296`), PROJ treats transformations between `EPSG:4326` and plate-fixed frames like `NAD83` or `ETRS89` as **ballpark / null shifts** unless you specify an explicit realization (such as `WGS 84 (G2139)`, `EPSG:9755`) or transform directly between `ITRF2020` (`EPSG:9989`) and `NAD83(2011)` with a coordinate epoch.
+
+### Dynamic CRSs and Coordinate Epochs
+
+On a dynamic frame like `ITRF2020`, a point anchored to the Pacific Plate moves northwest at $\sim 7\text{ cm/year}$, while Australia moves northeast at $\sim 7\text{ cm/year}$. Over 20 years, coordinates in `ITRF` shift by $1.4\text{ m}$! Consequently, ISO 19111:2019 [@iso19111] and PROJ 6+ attach a **coordinate epoch** (e.g., `2025.5`) to coordinates on dynamic CRSs (`--s_epoch` / `--t_epoch` in `cs2cs` and `projinfo`), enabling time-dependent 14-parameter Helmert shifts (`helmert`) and tectonic deformation models (`PROJ` `deformation` operator).
+
+## Vertical Datums and GeoTIFF Geodetic Grids [Intermediate]
+
+Just as horizontal datums require 2D shift grids (NADCON5, NTv2) to capture historical surveying distortions, vertical transformations require **geoid and vertical datum grids** (`vgridshift` in `PROJ/src/transformations/vgridshift.cpp`).
+
+Modern PROJ (version 7+) standardized all horizontal, vertical, and 3D grid shifts on the **GTiff (GeoTIFF)** container format (replacing legacy `.gtx`, `.gsb`, and `.lla` files), distributed through the PROJ CDN (`cdn.proj.org`). Storing shift grids as tiled, compressed floating-point GeoTIFFs allows PROJ to fetch only the specific grid tiles intersecting a bounding box via HTTP range requests, caching them locally in SQLite while preserving full metadata (interpolation CRS, vertical units, and provenance) inside TIFF tags.
+
+## Map Projection Taxonomy and Tissot's Indicatrix [Beginner]
+
+A map projection maps curved ellipsoidal coordinates $(\phi, \lambda)$ onto planar coordinates $(x, y)$. Because an ellipsoid has non-zero Gaussian curvature, *no* flat map can preserve distances, angles, and areas everywhere simultaneously (Gauss's *Theorema Egregium*).
+
+Projections are classified along two orthogonal axes [@snyder1987]:
+
+1. **Developable Surface (Geometry):**
+   - **Cylindrical** (e.g., Mercator, Transverse Mercator / UTM): wraps a cylinder around the equator or a meridian; graticules intersect at right angles on equatorial aspects.
+   - **Conic** (e.g., Lambert Conformal Conic, Albers Equal Area): projects onto a cone tangent or secant along one or two standard parallels; ideal for mid-latitude east-west regions.
+   - **Azimuthal / Planar** (e.g., Stereographic, Lambert Azimuthal Equal Area): projects onto a plane tangent at a point; ideal for polar caps or continental disks.
+   - **Pseudocylindrical / Compromise** (e.g., Robinson, Equal Earth, Mollweide): curved meridians for global thematic maps.
+2. **Preserved Metric Property:**
+   - **Conformal:** Preserves local angles and shapes ($k_{\max} = k_{\min}$ everywhere, zero angular distortion), at the cost of inflating areas away from standard lines. Examples: UTM, Lambert Conformal Conic, Stereographic, Mercator.
+   - **Equal-Area (Equivalent):** Preserves area ratios globally ($a \cdot b = 1$), at the cost of shearing shapes. Examples: Albers Equal Area (`EPSG:5070`), Lambert Azimuthal Equal Area (`LAEA`), Equal Earth (`EPSG:8857`).
+   - **Equidistant:** Preserves true scale along specific lines (all meridians, or radii from one center).
+
+### Tissot's Indicatrix
+
+**Tissot's indicatrix** visualizes local projection distortion by mapping an infinitesimal circle on the ellipsoid onto the projection plane, where it becomes an ellipse with semi-major scale factor $a$ and semi-minor scale factor $b$:
+
+- **Area distortion factor:** $\sigma = a \cdot b$ (equals $1$ everywhere for equal-area projections).
+- **Maximum angular distortion:** $\omega = 2 \arcsin\!\left(\frac{a - b}{a + b}\right)$ (equals $0$ everywhere for conformal projections).
+
+## Web Mercator (`EPSG:3857`) and Its Spherical-Formula Quirk [Intermediate]
+
+Almost every slippy web map uses **Web Mercator / Pseudo-Mercator (`EPSG:3857`)**, whose behavior in PROJ (`src/projections/merc.cpp`, `PJ_PROJECTION(webmerc)`) exposes a classic mathematical quirk:
+
+- Input geographic coordinates $(\phi, \lambda)$ are referenced to the **WGS 84 ellipsoid** (without converting geodetic latitude $\phi$ to conformal/authalic latitude!).
+- Yet the projection formulas applied are the **spherical Mercator** equations using Earth's equatorial semi-major axis $R = a = 6{,}378{,}137\text{ m}$:
+  $$
+  x = a \, \lambda, \qquad y = a \ln\!\left(\tan\!\left(\frac{\pi}{4} + \frac{\phi}{2}\right)\right) = a \, \operatorname{arsinh}(\tan\phi)
+  $$
+
+Notice the two consequences shown in Figure @fig-geodesy-projection-distortion (panel b):
+
+1. **Massive polar area exaggeration:** Linear scale grows as $k \approx \sec\phi$, so area scale grows as $k^2 \approx \sec^2\phi$. At $\phi = 60^\circ$, linear scale is $2\times$ and area scale is $4\times$; at $\phi = 80^\circ$, area scale exceeds $33\times$; and at $\phi = 85.051129^\circ$ (where Web Mercator maps square $x, y \in [-\pi a, +\pi a]$), area scale exceeds $134\times$! By contrast, a 6-degree UTM zone keeps scale factor within $[0.9996, 1.0010]$.
+2. **Slight non-conformality on the ellipsoid:** Mixing ellipsoidal geodetic latitude $\phi$ with spherical formulas means Web Mercator is *not strictly conformal* on WGS 84 (creating up to $\sim 0.19^\circ$ angular distortion and $\sim 0.3\text{--}0.7\%$ north-south vs. east-west scale discrepancy at mid-latitudes)---which is why EPSG originally deprecated and re-standardized it as `Popular Visualisation Pseudo-Mercator` (`EPSG:1024`) strictly for visualization, never surveying or area calculation.
+
+## Geodesics on an Ellipsoid: Vincenty (1975) vs. Karney (2013) [Advanced]
+
+The shortest path between two points on an ellipsoid is a **geodesic**, governed by Clairaut's relation $N(\phi)\cos\phi \sin\alpha = \text{const}$ (where $\alpha$ is the forward azimuth). Two classic problems arise:
+
+- **Direct problem:** Given $(\phi_1, \lambda_1)$, azimuth $\alpha_1$, and distance $s_{12}$, find $(\phi_2, \lambda_2, \alpha_2)$.
+- **Inverse problem:** Given $(\phi_1, \lambda_1)$ and $(\phi_2, \lambda_2)$, find shortest distance $s_{12}$ and azimuths $(\alpha_1, \alpha_2)$.
+
+For decades, GIS textbooks recommended **Vincenty's (1975)** iterative inverse formula [@vincenty1975]. However, as documented in `BUG-015` (@sec-app-bugs), Vincenty's iteration fails to converge---or exits with millimeter-to-kilometer errors---for **nearly antipodal points** ($\Delta\lambda \approx 180^\circ$ and $\phi_1 \approx -\phi_2$).
+
+PROJ resolves this completely in `src/geodesic.c` (and the `geod` CLI / `pyproj.Geod`) by embedding **Charles Karney's (2013)** GeographicLib geodesic algorithm [@karney2013]. Karney's solver reformulates the inverse problem on the auxiliary sphere using Newton's method with 6th-order series expansions, guaranteeing convergence for *all* pairs of points on any terrestrial ellipsoid (including exact antipodes) to $\sim 15\text{ nanometers}$ ($15 \times 10^{-9}\text{ m}$), and additionally computes exact ellipsoidal polygon areas (`geod_polygon_compute`).
+
+```bash
+# Compute exact WGS 84 geodesic azimuths and distance (London to New York)
+echo "51.5 -0.1 40.7 -74.0" | geod +ellps=WGS84 -I -f "%.6f"
+# Output: -71.624620   51.236485   5587819.517 (meters)
+```
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Report missing or outdated regional transformation grids in the PROJ CDN (`OSGeo/PROJ-data`) with authoritative national geodetic agency references.
+- Help identify tutorials, web tools, or GIS workflows that still conflate 2D `EPSG:4326` with 3D `EPSG:4979` or measure areas directly in `EPSG:3857`.
+- Contribute reproducible comparisons of `NAD83` / `ETRS89` vs. `ITRF2020` epoch drift for open GNSS benchmark datasets.
+- Audit third-party educational videos and blog posts for CRS misconceptions (such as `BUG-020`) and publish clear errata notes.
+
+### Contribution Topics for Developers
+
+- Audit PROJ projection setups (`src/projections/*.cpp`) for missing domain checks or stale ellipsoid constants (for example, `OSGeo/PROJ#4932`, `#4933`, `#4996`, and `#5002` in @sec-app-bugs).
+- Add epoch-aware (`t_epoch`) coordinate transformation propagation across GDAL vector and raster drivers (`GeoParquet`, `GPKG`, `COG`) and `OGRCoordinateTransformation`.
+- Benchmark and improve vertical grid (`vgridshift`) caching and GeoTIFF grid tile prefetching for high-throughput point-cloud reprojection.
+- Expand automated round-trip and antipodal geodesic tests in downstream wrappers (`pyproj`, `GDAL`, `PostGIS`) against `GeographicLib` reference values.
+
+## References and Learning Resources
+
+### Primary Sources
+
+- [ISO 19111:2019 / OGC Geographic Information -- Referencing by Coordinates](https://www.ogc.org/standard/crs/) [@iso19111]
+- [Snyder (1987): Map Projections -- A Working Manual (USGS Prof. Paper 1395)](https://pubs.usgs.gov/pp/1395/report.pdf) [@snyder1987]
+- [Karney (2013): Algorithms for Geodesics (Journal of Geodesy)](https://doi.org/10.1007/s00190-012-0578-z) [@karney2013]
+- [PROJ Coordinate Operations & Geodesic Documentation](https://proj.org/en/stable/) [@proj_docs]
+- [PROJ-data Geodetic Grids Repository](https://cdn.proj.org/)
+
+### Wikipedia
+
+- [Geodesy](https://en.wikipedia.org/wiki/Geodesy)
+- [Earth ellipsoid](https://en.wikipedia.org/wiki/Earth_ellipsoid)
+- [Geoid](https://en.wikipedia.org/wiki/Geoid)
+- [Geodetic datum](https://en.wikipedia.org/wiki/Geodetic_datum)
+- [World Geodetic System](https://en.wikipedia.org/wiki/World_Geodetic_System)
+- [Map projection](https://en.wikipedia.org/wiki/Map_projection)
+- [Tissot's indicatrix](https://en.wikipedia.org/wiki/Tissot%27s_indicatrix)
+- [Web Mercator projection](https://en.wikipedia.org/wiki/Web_Mercator_projection)
+- [Geodesics on an ellipsoid](https://en.wikipedia.org/wiki/Geodesics_on_an_ellipsoid)
+
+### YouTube Videos
+
+- [2023 | Introduction to Coordinate Systems - Javier Jimenez Shaw](https://www.youtube.com/watch?v=4OOGVIajt9Y)
+- [FOSS4GE 2024 | Introduction to Vertical Coordinate Systems](https://www.youtube.com/watch?v=tELPb9G64zU)
+- [Coordinate System Jargon: geoid, datum, projection](https://www.youtube.com/watch?v=Z41Dt7_R180)
+- [Ellipsoid, Geoid and Map Projections](https://www.youtube.com/watch?v=BSb43usc1pE)

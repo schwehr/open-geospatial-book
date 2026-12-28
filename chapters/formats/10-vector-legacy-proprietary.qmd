@@ -1,0 +1,82 @@
+# Vector Deep Dive: Legacy, Interchange, CAD & Proprietary Drivers {#sec-vector-legacy}
+
+::: {.chapter-meta}
+**Level:** Beginner to Intermediate | **Perspectives:** User / Contributor / Maintainer | **Scope:** `ESRI Shapefile`, `FileGDB` vs `OpenFileGDB`, proprietary DB/CAD SDKs, XML/tabular interchange
+:::
+
+Many of the most frequently encountered vector formats in government, engineering, and enterprise archives score in **Tier C or D** — not because GDAL reads them poorly, but because the underlying formats impose **severe data-loss limits, fragile multi-file packaging, XML security surfaces, or proprietary SDK lock-in**.
+
+## `ESRI Shapefile` (#56, 48.09, Tier C) — Why It Is Time to Retire It
+
+Shapefile survived for three decades because every tool reads it. Yet **never create new primary datasets in Shapefile** if your recipient can open GeoPackage, GeoParquet, or FlatGeobuf:
+
+- **10-character field name truncation** (silent corruption of schemas!)
+- **254-byte string field cap** and poor NULL handling in DBF
+- **~2 GB hard limit** per `.shp` / `.dbf` component
+- **Date only** (no timestamps/timezones!)
+- **No mixed geometry types** in a single layer
+- **5+ fragile sidecar files** (`.shp`, `.shx`, `.dbf`, `.prj`, `.cpg`, `.qix`) — lose `.prj` or `.cpg` and your coordinates/text silently break!
+- **`gdal-autotest2` evidence:** `shapedatasource_fuzz_test.cc` has **10 bug/crash/overflow mentions**, illustrating the hazards of legacy binary DBF/SHP parsing.
+
+If forced to ship Shapefile, always pass `-lco ENCODING=UTF-8`, keep field names $\le 10$ ASCII chars, avoid timestamps/long text, and generate a `.qix` spatial index.
+
+## `FileGDB` (#76, 43.37, Tier D) vs `OpenFileGDB` (#5, 72.46, Tier A)
+
+This is the single cleanest side-by-side lesson in the entire book. Both drivers handle Esri `.gdb` folders — yet `FileGDB` relies on Esri's closed-source, aging, poorly portable proprietary SDK (**source NOT inspected**), whereas **`OpenFileGDB`** is built into GDAL under the permissive **MIT license**, passes **17,852 LOC** of `gdal-autotest2` tests, and reads/writes modern File Geodatabases cleanly. **Always prefer `OpenFileGDB`.**
+
+## Enterprise Proprietary Databases & CAD SDKs (No Source Inspection)
+
+| Driver | Rank & Score | Required Dependency | License Risk | Recommended Alternative |
+|---|---:|---|---|---|
+| **`MongoDBv3`** | #52 (48.67, C) | `mongo-cxx-driver` + MongoDB | **SSPL** (server non-OSI) | `PostgreSQL`/PostGIS |
+| **`HANA`** | #57 (47.97, C) | `odbc-cpp-wrapper` + SAP HANA | Proprietary commercial DB | `PostgreSQL`/PostGIS |
+| **`OCI`** | #58 (47.97, C) | Oracle Instant Client | Proprietary commercial DB | `PostgreSQL`/PostGIS |
+| **`IDB`** | #75 (44.26, D) | IBM Informix DataBlade | Proprietary legacy DB | `PostgreSQL`/PostGIS |
+| **`DGNv8`** | #83 (36.31, D) | ODA Drawings SDK (Teigha) | Paid commercial membership | Export to `DXF`/`GPKG` |
+| **`DWG`** | #84 (35.98, D) | ODA Drawings SDK (Teigha) | Paid commercial membership | Export to `DXF`/`GPKG` |
+
+*(Source code of all proprietary SDKs and SSPL servers above was **not** inspected per `AGENTS.md` §2.)*
+
+## XML, Tabular & Domain-Standard Interchange Formats
+
+- **`CSV` (#21, 57.60, Tier C):** Great for small tabular exchange and git diffs (`GEOMETRY=AS_WKT`, `CREATE_CSVT=YES`, `LINEFORMAT=LF`), terrible for large/complex geometries.
+- **`OSM` (#20, 58.16, Tier B):** Compact PBF ingest for OpenStreetMap planet extracts. Always supply a tailored `osmconf.ini` and **`INTERLEAVED_READING=YES`** for large files, then convert to GeoParquet/PostGIS/GPKG.
+- **`GML` (#22, 57.08, Tier C) & `GMLAS`/`NAS`/`LVBAG`:** Verbose XML required for European INSPIRE and national cadastres. Heavy **`libxml2`/`Xerces-C++`** parsing surface — never fetch untrusted remote XSD schemas!
+- **`KML` (#33, 52.24, Tier C) & `LIBKML` (#29, 52.71, Tier C):** Legacy Google Earth exchange. `KML` uses lean `expat`; `LIBKML` adds KMZ/rich styling but depends on low-maintenance `libkml`.
+- **`XLSX`, `ODS`, `XLS`:** Spreadsheets mangle dates, leading zeros, and cap at ~1M rows (`XLSX`) or 65K rows (`XLS`). Ingest only; convert immediately.
+- **Specialized Open Standards (`S57`, `GTFS`, `XODR`, `GPX`, `MapInfo File`):** Keep native format for domain compliance (IHO ENC nautical charts `S57`, transit `GTFS`, autonomous driving `XODR` via Apache-2.0 `libOpenDRIVE`, GPS tracks `GPX`), and convert to `GPKG`/`GeoParquet`/`PostGIS` for general analytics.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Report real-world Shapefile codepage (`.cpg`/LDID), 2 GB overflow, or silent 10-character field-collision cases to improve GDAL warning diagnostics and migration docs.
+- Test `OpenFileGDB` on complex Esri `.gdb` schemas (attachments, domains, subtypes, annotations) and report any remaining clean-room read/write gaps.
+- Contribute anonymized, small XML/GML/KML/DXF regression samples when parsers reject valid regional schemas (INSPIRE, cadastre, OpenDRIVE).
+
+### Contribution Topics for Developers
+
+- Maintain and extend clean-room MIT `OpenFileGDB` (`ogr/ogrsf_frmts/openfilegdb/`) feature parity so users never need the deprecated proprietary `FileGDB` SDK.
+- Harden legacy `shape/` (`shapelib`) and `mitab/` binary parsers against integer overflows and corrupted `.shx`/`.dbf` index tables via OSS-Fuzz.
+- Improve `GML`/`GMLAS` schema-cache safety (preventing unexpected external XSD fetches) and memory usage on multi-gigabyte INSPIRE XML files.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL ESRI Shapefile Driver Documentation](https://gdal.org/en/stable/drivers/vector/shapefile.html)
+- [GDAL OpenFileGDB Driver Documentation](https://gdal.org/en/stable/drivers/vector/openfilegdb.html)
+- [GDAL FileGDB Driver Documentation](https://gdal.org/en/stable/drivers/vector/filegdb.html)
+- [GDAL OSM Driver Documentation](https://gdal.org/en/stable/drivers/vector/osm.html)
+- [Switch from Shapefile Reference](http://switchfromshapefile.org/)
+
+### Wikipedia
+- [Shapefile](https://en.wikipedia.org/wiki/Shapefile)
+- [Geography Markup Language](https://en.wikipedia.org/wiki/Geography_Markup_Language)
+- [Keyhole Markup Language](https://en.wikipedia.org/wiki/Keyhole_Markup_Language)
+- [OpenStreetMap](https://en.wikipedia.org/wiki/OpenStreetMap)
+
+### YouTube Videos
+- [GeoParquet vs. GPKG vs. SHP in QGIS](https://www.youtube.com/watch?v=iFzCClCFvzY)
+- [Geodatabase workflows, Pt 2: Converting from Esri .gdb](https://www.youtube.com/watch?v=4WMKTIx9ln4)
+- [Geodatabases in ArcGIS | File GDB vs Personal GDB vs Enterprise GDB](https://www.youtube.com/watch?v=Lu8E2_kjto8)
+- [Stop Using Files for GIS. Build This Instead.](https://www.youtube.com/watch?v=2Lg1zP06e9k)

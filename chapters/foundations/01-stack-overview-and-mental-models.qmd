@@ -1,0 +1,173 @@
+# Stack Overview and Mental Models {#sec-stack-overview}
+
+::: {.chapter-meta}
+**Level:** Beginner to Intermediate | **Perspectives:** User / Contributor / Maintainer | **Scope:** Architectural boundaries across PROJ, GEOS, and GDAL, historical evolution, licensing, and 5-minute smoke tests
+:::
+
+Modern open-source geospatial software rests on three foundational C and C++ libraries: **PROJ**, **GEOS**, and **GDAL**. Almost every high-level geospatial tool---QGIS, PostGIS, GeoPandas, Rasterio, Shapely, Pyproj, `sf`, `terra`, DuckDB Spatial, MapServer, and TiTiler---delegates coordinate reference systems to PROJ, planar computational geometry to GEOS, and raster/vector format I/O plus warping to GDAL. Understanding *what lives where* across these three libraries is the single most important mental model for debugging CRS mismatches, geometry validity failures, performance bottlenecks, and packaging conflicts.
+
+## What Lives Where: The Three-Library Division of Labor [Beginner]
+
+Beginners often assume that "GDAL does everything" because they invoke `gdal` or `ogr2ogr` on the command line and get reprojected, clipped, and format-converted outputs. Under the hood, GDAL acts as an orchestrator that delegates specialized math to PROJ and GEOS (Figure @fig-stack-architecture).
+
+![The Open Geospatial Stack Architecture across PROJ, GEOS, and GDAL, showing language bindings, downstream applications, and the system/codec substrate.](../../figures/fig11_stack_architecture.png){#fig-stack-architecture}
+
+A reliable rule of thumb divides responsibilities into three clean domains:
+
+| Question You Are Asking | Responsible Library | Core Abstractions | Typical CLI / Python Entry Points |
+|---|---|---|---|
+| "Where on Earth is $(x, y, z, t)$, and how do I convert between datums or map projections?" | **PROJ** (`libproj`) | ISO 19111 CRS objects, `proj.db`, coordinate pipelines, geodetic grids, geodesics | `projinfo`, `cs2cs`, `cct`, `geod`, `pyproj` |
+| "Do these two 2D planar polygons overlap, touch, or buffer cleanly without self-intersections?" | **GEOS** (`libgeos_c`) | Simple Features geometries, DE-9IM predicates (`RelateNG`), `OverlayNG`, `STRtree` | `geosop`, `shapely`, PostGIS `ST_*` |
+| "How do I read/write file or cloud formats, warp pixels, stream SQL, and manage block caches?" | **GDAL** (`libgdal`) | `GDALDataset`, `GDALRasterBand`, `OGRLayer`, `OGRSpatialReference`, VSI (`/vsicurl/`), Warper | `gdal`, `gdalwarp`, `ogr2ogr`, `osgeo.gdal`, `rasterio` |
+
+Notice the arrows in the core C/C++ trio layer of Figure @fig-stack-architecture:
+
+1. **GDAL $\leftrightarrow$ PROJ:** GDAL's `OGRSpatialReference` wraps PROJ's C/C++ ISO 19111 model and `proj.db` registry. When `gdalwarp` reprojects a raster or `gdal vector reproject` transforms vector coordinates, GDAL asks PROJ for the optimal coordinate operation pipeline and executes it over pixel grids or vertex arrays.
+2. **GDAL $\rightarrow$ GEOS:** `OGRGeometry` delegates topological predicates (`Intersects`, `Contains`, `Touches`) and constructive operations (`Buffer`, `Intersection`, `Union`, `MakeValid`) to GEOS's C ABI (`libgeos_c`). GDAL does *not* implement its own polygon clipping engine.
+3. **GEOS $\perp$ PROJ:** GEOS deliberately knows **nothing** about geodesy, ellipsoids, or coordinate reference systems! To GEOS, every coordinate $(x, y)$ lives in an infinite flat Euclidean plane $\mathbb{R}^2$ (with optional pass-through $Z$ and $M$ ordinates). Calling `polygon.buffer(100)` in GEOS on lon/lat coordinates (`EPSG:4326`) creates a $100^\circ$ buffer, not a $100\text{ m}$ buffer.
+
+## Library Boundaries and Dataflow [Intermediate]
+
+To see how these boundaries operate in practice, trace a realistic workflow: clipping a Cloud-Optimized GeoTIFF (`COG`) stored in `EPSG:32610` (UTM Zone 10N) to a municipal boundary stored in GeoParquet in `EPSG:4326` (WGS 84 geographic degrees), and computing the clipped polygon's planar area.
+
+```
+[GeoParquet (EPSG:4326)] --(GDAL VSI + Parquet driver)--> OGRGeometry (lon, lat)
+                                                              |
+                                                              v (PROJ via OGRCT)
+[Projected Boundary (EPSG:32610)] <---(OGRSpatialReference)---+
+        |
+        +---> (GDAL Warper cutline + GEOS intersects/simplify)
+        |
+[COG (EPSG:32610)] --(GDAL /vsicurl/ + GTiff block cache)--> Masked Raster Tiles
+```
+
+Three architectural rules govern this dataflow:
+
+- **PROJ owns CRS semantics and datum shifts, not file formats.** PROJ reads its SQLite catalog (`proj.db`) and TIFF/GeoTIFF transformation grids (via `libtiff` and optional `libcurl`), computes coordinate transformations `PJ*`, and solves ellipsoidal geodesics (`geodesic.h`). It does not parse Shapefiles, GeoTIFF imagery bands, or GeoPackage feature tables.
+- **GEOS owns planar geometry, not spheroidal/geodesic geometry or CRS awareness.** GEOS operates purely on `CoordinateSequence` values in $\mathbb{R}^2$. When spherical or ellipsoidal area/distance is required, callers must either project into an equal-area or local conformal CRS via PROJ first, or use ellipsoidal geodesic routines (such as `pyproj.Geod` / `geod`, or PostGIS `geography`).
+- **GDAL owns I/O, metadata, drivers, and raster resampling.** GDAL abstracts 160+ raster formats and 86+ vector formats behind `GDALDataset`, Virtual File Systems (`VSI` such as `/vsicurl/`, `/vsis3/`, `/vsizip/`), a global LRU raster block cache (`GDALRasterBlock`), and multi-threaded image warping (`GDALWarpOperation`).
+
+For deeper dives into each subsystem, see Part II (@sec-proj-user through @sec-proj-maintainer) for PROJ, Part III (@sec-geos-user through @sec-geos-maintainer) for GEOS, Part IV (@sec-gdal-user through @sec-gdal-maintainer) for GDAL, and @sec-stack-integration for end-to-end integration patterns.
+
+## Historical Evolution of the Stack [Beginner]
+
+The open geospatial stack did not appear fully formed; it evolved over four decades of public-sector cartography, university research, and industry-sponsored modernization:
+
+1. **Gerald I. Evenden and USGS `PROJ` (late 1970s--1990s):** At the U.S. Geological Survey, Jerry Evenden wrote `PROJ` (originally in Fortran/RATFOR and later ANSI C as `PROJ.4`) to automate forward and inverse map projection formulas cataloged by John P. Snyder [@snyder1987]. For decades, `PROJ.4` treated transformations as hub-and-spoke conversions through WGS 84 via `+towgs84` strings---an assumption that broke down once tectonic plate motion and centimeter-level GNSS exposed differences between realizations of WGS 84, NAD83, and ETRS89.
+2. **Frank Warmerdam and `GDAL`/`OGR` (1998--2000s):** Frank Warmerdam launched GDAL (raster) and OGR (vector, originally from OpenGIS Simple Features) in 1998 to unify fragmented remote-sensing and GIS file formats under an MIT/X-licensed C++ library. He also maintained `PROJ.4` for years, bridging CRS definitions into `OGRSpatialReference`.
+3. **Martin Davis, `JTS`, and `GEOS` (2001--2000s):** Funded by the British Columbia Ministry of Sustainable Resource Management (Vivid Solutions), Martin Davis created the Java Topology Suite (`JTS`) to implement OGC Simple Features predicates and overlay operations reliably. Refractions Research (Paul Ramsey, Sandro Santilli, and contributors building PostGIS) ported JTS to C++ as **GEOS** (*Geometry Engine, Open Source*) so PostgreSQL/PostGIS, GDAL, and QGIS could share one robust geometry kernel without a JVM dependency.
+4. **OSGeo Foundation Formation (2006):** The Open Source Geospatial Foundation (`OSGeo`) was established in 2006 to provide neutral governance, fiscal sponsorship, incubation quality standards, and trademark stewardship for GDAL, GEOS, PROJ, PostGIS, QGIS, MapServer, and peer projects [@osgeo_docs].
+5. **The 2018--2019 "GDAL Barn Raising" and `PROJ 6+` (ISO 19111):** Led primarily by Even Rouault and Kristian Evers with crowdfunded industry support, the *GDAL Barn Raising* modernized PROJ (versions 5 through 6+) into a full **ISO 19111** geodesy engine backed by `proj.db`. It replaced lossy `PROJ.4` `+towgs84` hub-and-spoke approximations ("early-binding") with **late-binding** coordinate operation lookup, WKT2:2019, PROJJSON, and time-dependent 4D pipelines (`cct`).
+6. **`OverlayNG` and `RelateNG` in JTS/GEOS (2020--2025):** Martin Davis and Paul Ramsey modernized GEOS's core boolean overlay (`OverlayNG`, GEOS 3.9+) and topological predicate engine (`RelateNG`, GEOS 3.13+), using snap-rounding and noding precision models to eliminate classic topology exceptions.
+7. **GDAL 3.11--3.13 Unified CLI (`RFC 104`) and Modern Core (2025--2026):** GDAL introduced a unified, composable `gdal` command-line interface (`gdal raster ...`, `gdal vector ...`, `gdal pipeline ...`) alongside traditional `gdal_*` and `ogr2ogr` binaries, plus `float16` support (`RFC 100`), thread-safe read-only rasters (`RFC 101`), and cleaned-up C++ headers (`RFC 109`) [@gdal_rfcs].
+
+## Open-Source Licensing and the Legal Boundary [Intermediate]
+
+Because PROJ, GEOS, and GDAL sit at the bottom of commercial cloud platforms, desktop GIS suites, embedded devices, and open-source databases alike, their licenses shape what can link to what.
+
+| Component | SPDX License | Copyleft / Commercial Impact | Source Inspection Allowed in Handbook? |
+|---|---|---|---|
+| **PROJ** | `MIT` (MIT/X) | Permissive; static or dynamic linking in proprietary or open software | Yes |
+| **GDAL core** | `MIT` (MIT/X) | Permissive; optional plugins inherit stricter terms if enabled | Yes (core & OSI drivers) |
+| **GEOS** | `LGPL-2.1-or-later` | Weak copyleft; dynamic linking (`libgeos_c`) preserves downstream license choice; static linking requires relinking compliance | Yes |
+| **PostGIS** | `GPL-2.0-or-later` | Strong copyleft; server-side/extension code linking PostgreSQL + PostGIS server internals is GPL | Yes (FOSS reference) |
+| **JP2Grok** (optional GDAL driver) | `AGPL-3.0-or-later` | Network copyleft; hosting as a network service triggers source disclosure | **No (Banned per policy)** |
+| **Kakadu, ECW, MrSID, FileGDB SDK, OCI, ODA** | Proprietary / Commercial | Commercial SDK fees, EULAs, redistribution restrictions | **No (Banned per policy)** |
+| **MongoDB Server** (`MongoDBv3` target) | `SSPL-1.0` / `BSL` | Non-OSI source-available restrictions | **No (Banned per policy)** |
+
+Two practical licensing lessons stand out for engineers:
+
+- **Link GEOS via its C ABI (`libgeos_c`), not C++ headers.** Besides ABI stability (detailed in @sec-geos-maintainer), dynamically linking `libgeos_c` keeps LGPL-2.1 compliance clean in mixed-license distributions and binary wheels.
+- **Keep GDAL builds modular.** A stock `MIT` GDAL core can accidentally acquire `GPL`, `AGPL`, or proprietary restrictions if compiled against GPL/AGPL codecs (like `JP2Grok` or `Poppler`) or proprietary SDKs (`ECW`, `MrSID`, `Kakadu`, `FileGDB` SDK). Note that GDAL's built-in `OpenFileGDB` driver is a clean-room `MIT`-licensed implementation that avoids the proprietary Esri `FileGDB` SDK entirely. See @sec-intro and `chapters/formats/04-dependencies-and-licenses.qmd` for the full dependency audit.
+
+## Installation and 5-Minute Smoke Tests [Beginner]
+
+The fastest cross-platform way to install synchronized versions of PROJ, GEOS, and GDAL (plus Python bindings) without system-library ABI clashes is `conda-forge` (`mamba` or `conda`), while Linux distributions (`apt`, `dnf`), macOS (`brew`), and PyPI wheels (`pyproj`, `shapely`, `rasterio`, `pyogrio`) serve container and Python-only deployments (see @sec-packaging-ecosystem for details).
+
+Run the following 5-minute smoke tests to verify that your CLI tools and Python stack agree on versions, CRS databases, geometry predicates, and raster/vector drivers.
+
+### CLI Smoke Test
+
+```bash
+# 1. PROJ: inspect WGS 84 (2D) vs 3D and run a datum/projection check
+cs2cs 2>&1 | head -n 1
+projinfo EPSG:4326 | grep -E "GEOGCRS|ENSEMBLEACCURACY|ID\[\"EPSG\""
+echo "37.7749 -122.4194" | cs2cs EPSG:4326 EPSG:32610
+
+# 2. GDAL: verify unified CLI (GDAL 3.11+) and driver availability
+gdal --version
+gdal info --formats | head -n 15
+```
+
+Expected behavior: `cs2cs` prints your PROJ release (e.g., `Rel. 9.8.1`), `projinfo EPSG:4326` reports the `World Geodetic System 1984 ensemble` with `ENSEMBLEACCURACY[2.0]`, and `cs2cs EPSG:4326 EPSG:32610` transforms San Francisco `(37.7749, -122.4194)` (note: `EPSG:4326` uses latitude-first axis order!) into UTM Zone 10N easting/northing `(551130.77, 4180998.88)` meters.
+
+### Python Smoke Test (`pyproj`, `shapely`, `osgeo.gdal`)
+
+```python
+import pyproj
+import shapely
+from shapely.geometry import Point
+from osgeo import gdal, osr
+
+gdal.UseExceptions()
+
+print("pyproj:", pyproj.__version__, "| PROJ:", pyproj.__proj_version__)
+print("shapely:", shapely.__version__, "| GEOS:", shapely.geos_version_string)
+print("osgeo.gdal:", gdal.__version__)
+
+# 1. PROJ transforms (always_xy=True avoids axis-order surprises)
+tx = pyproj.Transformer.from_crs("EPSG:4326", "EPSG:32610", always_xy=True)
+x, y = tx.transform(-122.4194, 37.7749)
+print(f"UTM 10N: E={x:.2f} m, N={y:.2f} m")
+
+# 2. GEOS operates in the projected planar frame (meters)
+buf = Point(x, y).buffer(100.0)
+print(f"100 m buffer planar area: {buf.area:.2f} m^2 (pi*100^2 = 31415.93)")
+
+# 3. GDAL spatial reference binds back to PROJ
+srs = osr.SpatialReference()
+srs.ImportFromEPSG(32610)
+print("GDAL SRS name:", srs.GetName())
+```
+
+If all three libraries import cleanly and `buf.area` prints roughly `31365.48` (a 16-segment-per-quadrant polygonal approximation of $\pi \times 100^2$), your three-library geospatial stack is operational and aligned.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Report axis-order confusion or missing CRS examples in beginner tutorials across `PROJ`, `GDAL`, and `Shapely` documentation.
+- Test the new GDAL 3.11--3.13 unified `gdal` CLI subcommands (`gdal raster`, `gdal vector`, `gdal pipeline`) against your daily workflows and file clear reproduction issues for paper cuts.
+- Audit downstream container images or Python environments for mixed `libproj` / `libgdal` shared libraries (e.g., wheel-bundled libraries colliding with system packages) and document reproducible fixes.
+- Contribute clear, self-contained beginner recipes comparing `pyproj` + `shapely` + `GDAL` boundaries for common tasks such as computing geodesic vs. planar areas.
+
+### Contribution Topics for Developers
+
+- Improve error messages at library boundaries (for example, surfacing PROJ `proj_errno_string` diagnostics and `GDAL` `CPLError` chains cleanly through `OGRSpatialReference` and Python wrappers).
+- Contribute cross-stack regression tests linking `PROJ` pipeline updates and `GEOS` `OverlayNG`/`RelateNG` behavior inside `GDAL`'s `autotest` suite.
+- Help migrate legacy `gdal_*` / `ogr*` documentation snippets and wrapper scripts to the composable `gdal` CLI (`RFC 104`) while preserving backward-compatibility notes.
+- Profile zero-copy data handoff across `GDAL` Arrow arrays (`OGRLayer::GetArrowStream`), `GEOS` `GEOSGeoArrow` / coordinate buffers, and `pyproj` NumPy vectorization.
+
+## References and Learning Resources
+
+### Primary Sources
+
+- [PROJ Documentation (v9.x)](https://proj.org/en/stable/) [@proj_docs]
+- [GEOS Documentation (libgeos.org)](https://libgeos.org/) [@geos_docs]
+- [GDAL Documentation (v3.13)](https://gdal.org/en/stable/) [@gdal_docs]
+- [GDAL Requests for Comments (RFCs)](https://gdal.org/en/stable/development/rfc/index.html) [@gdal_rfcs]
+- [Open Source Geospatial Foundation (OSGeo)](https://www.osgeo.org/) [@osgeo_docs]
+
+### Wikipedia
+
+- [GDAL](https://en.wikipedia.org/wiki/GDAL)
+- [PROJ](https://en.wikipedia.org/wiki/PROJ)
+- [JTS Topology Suite](https://en.wikipedia.org/wiki/JTS_Topology_Suite)
+- [Open Source Geospatial Foundation](https://en.wikipedia.org/wiki/Open_Source_Geospatial_Foundation)
+
+### YouTube Videos
+
+- [2025 FOSS4G NA | GDAL's New CLI - Dan Baston](https://www.youtube.com/watch?v=caprt4axc1U)
+- [FOSS4GE 2025 | State of GDAL: what's new in 3.10 and 3.11?](https://www.youtube.com/watch?v=InAo7kGhfYo)
+- [Every Open Source License Explained in 11 Minutes (MIT, GPL, Apache, AGPL)](https://www.youtube.com/watch?v=SX1VtT2rKs8)
+- [FOSS4G - Geospatial analysis using python 101](https://www.youtube.com/watch?v=yHE28vep6EQ)

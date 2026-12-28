@@ -1,0 +1,118 @@
+# GDAL Maintainer Governance, Sponsorship, ABI Policy, and Release Engineering {#sec-gdal-maintainer}
+
+::: {.chapter-meta}
+**Level:** Advanced to Expert | **Perspectives:** Maintainer | **Scope:** `GOVERNANCE.md`, `COMMITTERS`, `HOWTO-RELEASE`, and `SECURITY.md`; PSC & RFC 1 voting mechanics; NumFOCUS & GDAL Sponsorship Program (RFC 80, RFC 83); C vs C++ ABI & `GDAL_SOVERSION`; RFC 108 driver deprecation & removal lifecycle; CVE threat model & untrusted inputs; multi-architecture CI/CD matrix; semi-annual release & backport bot workflows
+:::
+
+Sustaining a multi-million-line C++ infrastructure library that serves as the I/O backbone for QGIS, PostGIS, GeoPandas, DuckDB, and national mapping agencies requires more than technical skill. GDAL's long-term health rests on explicit governance rules (`GOVERNANCE.md`, `RFC 1`), transparent fiscal sponsorship (`RFC 80`, `RFC 83`), disciplined ABI management (`HOWTO-RELEASE`), proactive pruning of unmaintained drivers (`RFC 108`), and automated multi-architecture CI/CD and release pipelines.
+
+## Project Steering Committee (PSC) and RFC 1 Voting Mechanics `[Advanced]`
+
+GDAL is a founding project of the **Open Source Geospatial Foundation (OSGeo)** (joined in February 2006) and has been governed since April 2006 by a **Project Steering Committee (PSC)** operating under **RFC 1** (`doc/source/development/rfc/rfc1_pmc.rst`). As recorded in `doc/source/community/index.rst`, the 11-member PSC (chaired by Dan Baston and including Frank Warmerdam, Daniel Morissette, Howard Butler, Tamas Szekeres, Even Rouault, Jukka Rahkonen, Kurt Schwehr, Norman Barker, Javier Jimenez Shaw, and Michael Smith) oversees architectural direction, committers (`COMMITTERS` under RFC 3), security handling, and release sign-off.
+
+A PSC vote on `gdal-dev` is required for backward-compatibility changes, substantial new subsystems, inter-subsystem API edits, procedural changes, releases, or controversial proposals:
+
+- **Review Window:** Proposals must remain open for review on `gdal-dev` for at least **two business days** before a final decision.
+- **Ballot Semantics:** Anyone subscribed to `gdal-dev` may comment, but only PSC votes are binding: `+1` (support and willingness to help), `+0` / `0` / `-0` (mild support, neutral, or mild disagreement with no blocking effect), and `-1` (veto, which *must* include clear technical reasoning and an alternative path).
+- **Passage & Override:** A proposal passes with at least **`+2` votes** (including the proposer) and **zero `-1` vetos**. If an irreconcilable veto blocks consensus, the proposer may call an **override vote**, which passes only with an absolute majority (`+1`) of *all* eligible PSC members, not merely active voters. Selection of a new PSC Chair additionally requires approval of the OSGeo Board.
+
+## GDAL Sponsorship Program (GSP) and NumFOCUS Model (RFC 80 & RFC 83) `[Advanced]`
+
+Historically, GDAL maintenance was funded indirectly as overhead on client-sponsored new features--a model that starves structural refactoring, CI upkeep, security triage, and dependency hygiene once a project matures. In 2021, **RFC 80** established fiscal sponsorship with **NumFOCUS** under the 501(c)(3) **Grantor-Grantee model**, launching the **GDAL Sponsorship Program (GSP)** alongside a sponsor **Advisory Council** (representing Gold, Silver, and Bronze tiers) that provides non-binding prioritization feedback while leaving final allocation strictly to the PSC.
+
+**RFC 83** defines how GSP funds are spent:
+
+1. **Day-to-Day Co-Maintenance:** Bug triage and reproduction, CI repair across shifting OS/dependency stacks, PR review and contributor mentoring, stable-branch backporting, static/dynamic analyzer triage (OSS-Fuzz, Coverity Scan, Clang Static Analyzer, cppcheck, ASan/UBSan), documentation, and release management.
+2. **Targeted Structural Developments:** Large cross-cutting engineering initiatives (such as CMake migration RFC 84, `gdal` CLI RFC 104, thread-safety RFC 101, and header splitting RFC 109) that no single feature client would fund alone.
+3. **Ecosystem Dependency Stewardship (~75% / ~25% Split):** Crucially, RFC 83 explicitly authorizes spending roughly 75% of funded maintenance effort on GDAL and up to **25%** on foundational upstream C/C++ dependencies that lack comparable funding--specifically **PROJ**, **libtiff**, **libgeotiff**, **shapelib**, **GEOS**, and **OpenJPEG**--recognizing that a vulnerability or bottleneck in `libtiff` or `PROJ` immediately impacts every GDAL user.
+
+Sponsors cannot direct specific fixes or jump the bug queue (`RFC 83` explicitly prohibits prioritizing sponsor bug reports over regressions or high-impact community bugs).
+
+## ABI Stability Policy and `GDAL_SOVERSION` (`HOWTO-RELEASE`) `[Expert]`
+
+GDAL balances stability for downstream packagers (`conda-forge`, DebianGIS, vcpkg) against C++ evolution by enforcing asymmetric ABI guarantees in `HOWTO-RELEASE` and `gdal.cmake`:
+
+| Surface | Bugfix Release (`X.Y.Z` -> `X.Y.(Z+1)`) | Feature Release (`X.Y.0` -> `X.(Y+1).0`) | Enforcement Mechanism |
+|---|---|---|---|
+| **C API** (`gdal.h`, `ogr_api.h`, `CPL_DLL`) | Strictly ABI & API compatible; no signature changes | Strictly backward compatible; only new functions added | Header diffing (`diff -ur`) during `HOWTO-RELEASE` |
+| **C++ API** (`gdal_dataset.h`, `ogr_geometry.h`, etc.) | **C++ ABI preserved:** no new virtuals, no new members, no signature/default-arg changes; only new non-virtual methods allowed | **C++ ABI breaks permitted:** `GDAL_SOVERSION` incremented; source compatibility preserved where practical | `GDAL_SOVERSION` bump in `gdal.cmake` (e.g., `40` in development cycle) |
+
+Before tagging any release, the release manager diffs installed headers (`$(OLD_INSTALL_DIR)/include` vs `$(NEW_INSTALL_DIR)/include`) and checks binary-compatibility trackers (`abi-laboratory.pro`) to guarantee that bugfix releases never break compiled C++ callers, while downstream language bindings rely exclusively on the invariant C ABI.
+
+## Driver Deprecation and Removal Lifecycle (RFC 108) `[Advanced]`
+
+Over 25+ years, GDAL accumulated scores of niche or obsolete format drivers representing over half the codebase while serving fewer than 1% of users, creating disproportionate burdens during tree-wide refactors (like RFC 105 safe paths or RFC 101 thread-safety) and exposing stale attack surfaces.
+
+**RFC 108** ("Driver removals for GDAL 3.11") codified a pragmatic, community-validated pruning workflow:
+
+1. **Triage & Survey:** Maintainers audit drivers lacking CI tests, active maintainers, or modern format relevance, publishing a public candidate spreadsheet for community feedback.
+2. **Scoped Removal (Read-Only vs Full Removal):** In GDAL 3.11, RFC 108 removed roughly **50,000 lines of code** across obsolete drivers (`JP2Lura`, `OZI`, `BLX`, `XPM`, `SGI`, `FIT`, `DIPEx`, `CTable2`, `R` `.rda`, `GSAG`/`GSBG`, `Rasterlite` 1.0, `BT`, `SDTS`, `RDB`, `Geoconcept`, `OGDI`, `SVG`) and stripped write-only support from legacy read-relevant formats (`ADRG`, `ELAS`, `PAux`, `MFF`, `MFF2`, `LAN`, `BYN`, `NTv2` superseded by GTG in PROJ 7, `USGSDEM`, `ISIS2`).
+3. **Reversibility via `git revert`:** Rather than maintaining complex multi-year runtime deprecation switches for every dead driver, RFC 108 allows rapid restoration if strong user demand surfaces--demonstrated directly when `TIGER` and `UK. NTF` driver removals were reverted in GDAL 3.13 after community feedback.
+
+## CVE Triage and Untrusted Input Threat Model (`SECURITY.md`) `[Expert]`
+
+GDAL's `SECURITY.md` and `doc/source/user/security.rst` state the project's threat model bluntly: *GDAL parses hundreds of complex binary, XML, and network formats, and the mere act of opening an untrusted dataset is active processing.*
+
+- **Disclosure Workflow:** GDAL treats security bugs transparently on the public GitHub issue tracker, while explicitly asking reporters *not* to publish weaponized exploits publicly; only PSC members (or designated delegates) may request private reproducers when needed.
+- **High-Risk Attack Surfaces:**
+  - **Indirect Driver Invocation:** Opening a seemingly harmless `.vrt`, `.gti`, `.gdalg.json`, `.pdf`, or `MBTiles` file can invoke arbitrary other GDAL/OGR drivers or `/vsicurl/` network fetches (`CPL_VSIL_CURL_HEADER_FILE_KVP_ENABLED` restricts local header/file exfiltration).
+  - **`VRT` Python Pixel Functions:** Disabled by default (`GDAL_VRT_ENABLE_PYTHON=TRUSTED_MODULES`) and must be set to `NO` on multi-tenant services (`GDAL_VRT_ENABLE_PYTHON=NO`).
+  - **`MEM:::DATAPOINTER=`:** The `MEM` driver's raw-pointer open syntax allows reading arbitrary process memory if exposed to untrusted input strings; packagers deploying untrusted services can compile with `-DGDAL_NO_OPEN_FOR_MEM_DRIVER` to disable `MEM` opening while keeping internal `MEM` creation intact.
+  - **XML & Embedded Third-Party Codecs:** `LVBAG`, `GMLAS`, and XML drivers guard against Billion Laughs entity expansion; packagers should always link system `libtiff`, `libgeotiff`, `libpng`, `libjpeg`, `zlib`, `json-c`, and `liblerc` rather than internal bundled copies so OS security patches apply automatically.
+  - **Runtime & Build Hardening:** Deploy untrusted workloads inside `chroot`/container sandboxes with `-D_FORTIFY_SOURCE=2`, prune unneeded drivers at build time (`GDAL_ENABLE_DRIVER_*`) or runtime (`GDAL_SKIP`), disable network access (`-DGDAL_USE_CURL=OFF`), and never expose `--config GDAL_DRIVER_PATH` to unprivileged users.
+
+## Multi-Architecture CI/CD Matrix (`.github/workflows/`) `[Advanced]`
+
+Every pull request and push to `OSGeo/gdal` runs against an extensive GitHub Actions matrix (`.github/workflows/linux_build.yml`, `macos.yml`, `windows_build.yml`, `conda.yml`, `android_cmake.yml`):
+
+- **Compilers & OS Targets:** Ubuntu (20.04, 22.04, 26.04 with GCC and Clang), Fedora Rawhide (`clang++`), Alpine Linux, macOS, Windows (MSVC), Intel compiler (`icc`), and Android NDK.
+- **Architecture & Endianness Coverage:** Dedicated jobs test **big-endian `s390x`** (catching byte-swapping bugs in binary format parsers), **32-bit `armhf` / `alpine_32bit`** (catching `size_t` / `GIntBig` truncation bugs), and **AVX2** runtime dispatch (`use_avx2: true`).
+- **Static Analysis & Continuous Fuzzing:** Scheduled and PR workflows run **ASan** (`asan` matrix job), **CodeQL** (`codeql.yml`), **Clang Static Analyzer** (`clang_static_analyzer.yml`), **Coverity Scan** (`coverity_scan.yml`), **CIFuzz** (`cifuzz.yml`), **OpenSSF Scorecard** (`scorecard.yml`), code formatting/linting (`code_checks.yml`), and Sphinx/Doxygen checks (`doc_checks.yml`).
+
+## Semi-Annual Release Cadence and Backport Bot Workflow `[Advanced]`
+
+GDAL ships two **feature releases** per year (spring and autumn, e.g., `3.12.0`, `3.13.0`), each spawning a `release/X.Y` branch maintained via monthly **bugfix releases** (`X.Y.1`, `X.Y.2`, ...) until the next feature release supersedes it.
+
+The automated **backport bot** (`.github/workflows/backport.yml`, powered by `m-kuhn/backport`) triggers whenever a merged PR carries a `backport` label (e.g., `backport release/3.13`), automatically opening a cherry-pick PR against the active `STABLE_BRANCH` so bugfixes reach users quickly without manual maintainer cherry-picking. During a release (`HOWTO-RELEASE`), the release manager:
+
+1. Verifies ABI compatibility (header diff + `GDAL_SOVERSION` in `gdal.cmake`), runs `scripts/fix_typos.sh`, regenerates bash completions, and updates `gcore/gdal_version.h.in`, `VERSION`, `CITATION.cff`, `swig/python/gdal-utils/osgeo_utils/__init__.py`, and `NEWS.md` (via `scripts/generate_log_feature_release.py`).
+2. Cuts `release/X.Y` and tags `vX.Y.0RC1`, triggering `.github/workflows/release.yml` to build reproducible source tarballs and Docker images.
+3. Announces the RC on `gdal-dev` for community testing, runs a formal PSC release vote after a few days, tags final `vX.Y.0`, uploads tarballs to `download.osgeo.org` (updating the `CURRENT` symlink), publishes GPG-signed Java artifacts to Maven Central, activates the ReadTheDocs `release/X.Y` version, and announces on `gdal-dev` and `gdal-announce`.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Test release candidates (`RC1`, `RC2`) posted to `gdal-dev` against your organization's critical datasets and CI suites, reporting regressions *before* final `.0` tags freeze.
+- Advocate within your organization for joining the **GDAL Sponsorship Program (GSP)** via NumFOCUS to sustain core infrastructure, dependency fixes (`PROJ`, `GEOS`, `libtiff`), and security triage.
+- Participate in `RFC 108`-style driver audits by documenting real-world institutional reliance on niche formats before deprecation windows close.
+
+### Contribution Topics for Developers
+
+- Triage and fix **Coverity Scan**, **Clang Static Analyzer**, **CodeQL**, or **OSS-Fuzz** findings, and monitor `s390x` big-endian and `armhf` 32-bit CI jobs for portability regressions.
+- Help maintain `.github/workflows/` container images and `scripts/` release automation (`generate_log_feature_release.py`, `completionFinder.py`) as compiler and dependency versions advance.
+- Perform pre-release ABI header audits and verify `GDAL_SOVERSION` / `GDAL_4_0_COMPAT` cleanliness across split C++ headers (`RFC 109`).
+- Mentor first-time contributors through PR reviews, `pytest` coverage additions, and backport-label hygiene on bugfix PRs.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL Governance (`RFC 1: Project Management Committee Guidelines`)](https://gdal.org/en/stable/development/rfc/rfc1_pmc.html)
+- [RFC 80: NumFOCUS Relationship and Sponsorship Program](https://gdal.org/en/stable/development/rfc/rfc80_numfocus_relationship.html)
+- [RFC 83: Guidelines for the Use of GDAL Project Sponsorship](https://gdal.org/en/stable/development/rfc/rfc83_use_of_project_sponsorship.html)
+- [RFC 108: Driver Removals for GDAL 3.11](https://gdal.org/en/stable/development/rfc/rfc108_driver_removal_3_11.html)
+- [RFC 109: Split of `gdal_priv.h` and Addition of Public C++ Headers](https://gdal.org/en/stable/development/rfc/rfc109_gdal_cpp_api.html)
+- [GDAL Security Policy & `HOWTO-RELEASE`](https://github.com/OSGeo/gdal/blob/master/HOWTO-RELEASE)
+
+### Wikipedia
+- [Open Source Geospatial Foundation](https://en.wikipedia.org/wiki/Open_Source_Geospatial_Foundation)
+- [Application binary interface](https://en.wikipedia.org/wiki/Application_binary_interface)
+- [GDAL](https://en.wikipedia.org/wiki/GDAL)
+- [Fuzzing](https://en.wikipedia.org/wiki/Fuzzing)
+- [Command-line interface](https://en.wikipedia.org/wiki/Command-line_interface)
+
+### YouTube Videos
+- [FOSS4GE 2025 | State of GDAL: what's new in 3.10 and 3.11?](https://www.youtube.com/watch?v=InAo7kGhfYo)
+- [FOSS4GE 2024 | State of GDAL: what's new in 3.8 and 3.9?](https://www.youtube.com/watch?v=d0S2ooogwMM)
+- [2025 FOSS4G NA | GDAL's New CLI - Dan Baston](https://www.youtube.com/watch?v=caprt4axc1U)
+- [Making Fuzzing Part of Your Software Development Lifecycle](https://www.youtube.com/watch?v=eg7SiXr31Qk)

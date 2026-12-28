@@ -1,0 +1,77 @@
+# Vector Deep Dive: Modern Portable, Columnar, Web & DB Drivers {#sec-vector-modern}
+
+::: {.chapter-meta}
+**Level:** Beginner to Advanced | **Perspectives:** User / Contributor | **Scope:** `GPKG`, `PostgreSQL`/PostGIS, `Parquet` (GeoParquet), `Arrow`, `SQLite`, `OpenFileGDB`, `FlatGeobuf`, `PMTiles`
+:::
+
+Modern vector architecture splits cleanly into **five distinct jobs** — and GDAL 3.13 has a clear, permissively licensed champion for each one.
+
+## 1. `GPKG` (#1, 86.64, Tier S) — The Universal Portable GIS Container
+
+Built on Public-Domain **SQLite 3** and standardized by the OGC [@ogc_gpkg], **GeoPackage** is the undisputed replacement for Shapefile and Personal Geodatabase. It packs **multiple vector layers, non-spatial tables, raster tile pyramids, field domains, relationships, coordinate epochs, and R-tree spatial indexes** inside one self-contained ACID file.
+
+- **Key caveat:** Never put live *writable* `.gpkg` files on NFS/SMB network shares — SQLite POSIX locking failures can corrupt databases under concurrent multi-user edits. For shared multi-user editing, step up to **PostgreSQL/PostGIS**.
+- **Recommended Options:** `SPATIAL_INDEX=YES`, `ADD_GPKG_OGR_CONTENTS=YES` (instant `O(1)` feature count!), `APPLICATION_ID=GP10`, `FID=fid`, `GEOMETRY_NAME=geom`, `PRECISION=YES`, and bulk transaction size `-gt 65536` during `ogr2ogr` loads.
+
+## 2. `PostgreSQL` / PostGIS (#2, 79.25, Tier A) — Multi-User Enterprise Engine
+
+When multiple users or web services edit concurrently, enforce constraints, run complex spatial joins, or manage tens of millions to billions of live rows, **PostgreSQL + PostGIS** remains unmatched [@postgis_docs]. Note the subtle licensing split: GDAL's `libpq` client library is **permissive**, while the **PostGIS server extension** is **GPL-2.0+**.
+
+- **Recommended Options:** `PG_USE_COPY=YES` (5–20× faster bulk loads!), `SPATIAL_INDEX=GIST` (or `SP-GiST`/`BRIN` for massive append-only points), `GEOMETRY_NAME=geom`, `PRECISION=YES`, dedicated application schema (not `public`), `UNLOGGED=NO` for durable tables.
+
+## 3. `Parquet` / GeoParquet (#3, 78.51, Tier A) & `Arrow` (#6, 71.31, Tier A)
+
+**GeoParquet** [@geoparquet_spec] brings Apache Parquet's columnar compression, dictionary encoding, projection pushdown, and row-group bbox pruning to geospatial vectors — making it the default lakehouse format for **DuckDB, Spark/Sedona, GeoPandas, Polars, and QGIS**. Note that it is **write-once / immutable**: don't try row-by-row interactive edits in Parquet.
+
+- **Recommended `Parquet` Options:** `COMPRESSION=ZSTD`, `COMPRESSION_LEVEL=3-9`, `GEOMETRY_ENCODING=WKB` (broadest GeoParquet 1.0/1.1 compat; `geoarrow.*` for native vectorized pipelines), `WRITE_COVERING_BBOX=YES`, **`SORT_BY_BBOX=YES`** (or Hilbert-sort upstream so spatial queries skip >95% of row groups!), `ROW_GROUP_SIZE=65536`–`262144`.
+- **`Arrow` (IPC / Feather):** Zero-copy in-memory/local interchange (`FORMAT=FILE` or `STREAM`, `COMPRESSION=LZ4_FRAME` or `ZSTD`). Amazing between processes (`pyogrio` $\leftrightarrow$ `DuckDB` $\leftrightarrow$ `lonboard`); pick GeoParquet for long-term storage.
+- **Dependency trade-off:** Both require the heavy **Apache Arrow C++** library (Apache-2.0, tens of MB binary size, not always built into minimal distro packages — verify local availability!).
+
+## 4. `SQLite` / SpatiaLite (#4, 75.38, Tier A) & `OpenFileGDB` (#5, 72.46, Tier A)
+
+- **`SQLite`:** Still useful when you specifically want embedded SpatiaLite SQL geometry functions (`ST_Buffer`, routing, topology) inside a file DB — though it pulls heavier `libspatialite`/`GEOS`/`libxml2`/`freexl` dependencies. For general portable interchange, prefer **`GPKG`**.
+- **`OpenFileGDB`:** A triumph of open-source engineering! GDAL's **MIT-licensed clean-room driver** now delivers full read/write Esri File Geodatabase (`.gdb`) support with **zero** Esri SDK dependency — completely obsoleting the closed-source `FileGDB` driver (#76, 43.37). Set `TARGET_ARCGIS_VERSION=ALL` or `ARCGIS_PRO_3_2` when shipping to ArcGIS users.
+
+## 5. Streaming Cloud & Web Vector Formats
+
+- **`FlatGeobuf` (#7, 68.03, Tier B):** Single-file FlatBuffers format with a **Hilbert-packed R-tree** right after the header [@flatgeobuf_spec]. Ideal for **fast zero-server HTTP range-request web maps and bbox slices** with tiny dependencies (`libflatbuffers` built-in!). Write-once; keep `SPATIAL_INDEX=YES` and `VERIFY_BUFFERS=YES` for untrusted inputs.
+- **`PMTiles` (#9, 61.95, Tier B) & `MVT` (#24, 56.01, Tier C):** Serverless single-file **vector tile** archives (`PMTiles`) over Mapbox Vector Tiles (`MVT`). **Critical rule:** MVT/PMTiles quantize coordinates to integer tile grids (default 4096) — treat them as **lossy visualization caches**, never authoritative source-of-truth GIS data!
+- **`OAPIF` (#11, 61.06, Tier B):** Modern JSON-first OGC API - Features web protocol replacing legacy XML `WFS`.
+- **`GeoJSONSeq` (#14, 60.55, Tier B) & `GeoJSON` (#15, 59.75, Tier B) & `JSONFG` (#25, 55.97, Tier C):** For small web payloads (<50 MB), `GeoJSON` with `RFC7946=YES` and `COORDINATE_PRECISION=6`–`7` is unbeatable for simplicity. For larger Unix/git streaming pipelines, prefer **`GeoJSONSeq`** (NDJSON — works directly with `jq`, DuckDB, and line diffs). Watch **`JSONFG`** as the OGC successor that fixes GeoJSON's WGS84-only and 3D limits.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Benchmark GeoParquet 1.1 (`SORT_BY_BBOX=YES`, `WRITE_COVERING_BBOX=YES`) vs `FlatGeobuf` vs `GPKG` on cloud object stores using DuckDB, QGIS, and `gdal vector` and publish reproducible timings.
+- Report `GPKG` field-domain, relationship, or coordinate-epoch interoperability issues between GDAL, QGIS, and ArcGIS Pro.
+- Contribute clear beginner migration guides showing exact `ogr2ogr` / `gdal vector convert` flags to replace Shapefile workflows with `GPKG` or `Parquet`.
+
+### Contribution Topics for Developers
+
+- Advance native Parquet geometry/geography logical-type and GeoArrow encoding support in `ogr/ogrsf_frmts/parquet/` and `ogr/ogrsf_frmts/arrow/`.
+- Implement `GetArrowStream()` and `WriteArrowBatch()` fast paths across remaining high-throughput vector drivers (`GPKG`, `FlatGeobuf`, `PostgreSQL`).
+- Add support for OGC `JSONFG` and `OAPIF` pagination/CQL2 filter pushdowns in `OSGeo/gdal`.
+- Fix `OpenFileGDB` edge cases (such as `.atx` index rollback tracked in `OSGeo/gdal#15803`) and strengthen `FlatGeobuf` fuzz coverage.
+
+## References and Learning Resources
+
+### Primary Sources
+- [OGC GeoPackage Encoding Standard](https://www.geopackage.org/)
+- [GeoParquet Specification](https://geoparquet.org/)
+- [Apache Arrow Columnar Specification](https://arrow.apache.org/docs/format/Columnar.html)
+- [FlatGeobuf Specification](https://flatgeobuf.org/)
+- [PMTiles v3 Specification](https://github.com/protomaps/PMTiles/blob/main/spec/v3/spec.md)
+- [RFC 7946: The GeoJSON Format](https://datatracker.ietf.org/doc/html/rfc7946)
+
+### Wikipedia
+- [GeoPackage](https://en.wikipedia.org/wiki/GeoPackage)
+- [Apache Parquet](https://en.wikipedia.org/wiki/Apache_Parquet)
+- [PostGIS](https://en.wikipedia.org/wiki/PostGIS)
+- [GeoJSON](https://en.wikipedia.org/wiki/GeoJSON)
+
+### YouTube Videos
+- [GeoPackage Vs GeoJSON Vs GeoParquet](https://www.youtube.com/watch?v=IATpGXaoemY)
+- [From Shapefiles to GeoParquet: The Geospatial Evolution](https://www.youtube.com/watch?v=wkTTU0LMIsk)
+- [Spatial data management with DuckDB](https://www.youtube.com/watch?v=roXhkcs0Cug)
+- [Serverless Planet-scale Geospatial with Protomaps and PMTiles](https://www.youtube.com/watch?v=zpQMLLDAowM)

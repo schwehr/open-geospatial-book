@@ -1,0 +1,188 @@
+# PROJ Maintainer Governance, Geodetic Registry & Release Engineering {#sec-proj-maintainer}
+
+::: {.chapter-meta}
+**Level:** Advanced to Expert | **Perspectives:** Maintainer | **Scope:** PSC & RFC governance (`rfc-1`--`rfc-8`), AI tool policy, EPSG/ESRI/IGNF/IAU ingestion & SQLite schema migrations, `cdn.proj.org` COG GTG curation, C vs C++ ABI stability, release management (9.8/9.9), OSS-Fuzz, and `PROJ_NETWORK` HTTP/TLS/SSRF security
+:::
+
+Maintaining `OSGeo/PROJ` carries unusual systemic responsibility: a subtle schema regression in `proj.db`, an unannounced ABI break in `libproj.so`, or a flawed transformation ranking ripples immediately into GDAL, QGIS, PostGIS, GeoPandas, and national mapping workflows worldwide. Unlike leaf applications, PROJ must balance strict backwards compatibility with continuous ingestion of evolving geodetic registries (EPSG, ESRI, IGN France, IAU) and defensive security over remote grid fetching.
+
+This chapter documents the maintainer layer directly from `PROJ/docs/source/community/`, `PROJ/data/`, `PROJ/scripts/`, and `PROJ/HOWTO-RELEASE.md`.
+
+## PSC & RFC Governance (`rfc-1`--`rfc-8`) and AI Policy [Advanced]
+
+PROJ operates under a Project Steering Committee (PSC) chartered by `docs/source/community/rfc/rfc-1.rst` (originally modeled on GDAL RFC 1 and MapServer RFC 23). As of late 2026 (`rfc-1.rst`), the PSC consists of Kristian Evers (Chair), Howard Butler, Charles Karney, Thomas Knudsen, Kurt Schwehr, Alan Snow, and Javier Jimenez Shaw, with Frank Warmerdam as Emeritus (and Even Rouault listed as retired in 2026).
+
+### Decision Rules and RFC Scope
+
+Proposals affecting governance, infrastructure, backwards compatibility, new subsystems, or release timing are brought to the PROJ mailing list and voted on using standard OSGeo semantics:
+
+- **Review window:** Minimum of two business days before a vote closes.
+- **Passing threshold:** At least two `+1` votes (including the author) and zero `-1` vetoes.
+- **Veto & override:** A `-1` veto must include clear technical reasoning and an alternate path forward; if deadlock persists, a majority of *all* eligible PSC members can pass an override vote.
+
+The eight adopted RFCs (`docs/source/community/rfc/rfc-1.rst` through `rfc-8.rst`) trace modern PROJ's evolution:
+
+| RFC | Title | Target | Core Architectural Impact |
+|---|---|---|---|
+| `RFC 1` | Project Committee Guidelines | Governance | Establishes PSC membership, voting rules, and veto process |
+| `RFC 2` | Initial integration of "GDAL SRS barn" work | PROJ 6.0 | Introduces ISO 19111:2018 C++ classes, `proj.db` SQLite registry, late-binding C API |
+| `RFC 3` | Dependency management | Rolling (2025 amend.) | Keeps C/C++ standards >= 2 revisions behind latest (`C99`, `C++17`) and dependencies >= 2 years old; amended Jan 2025 for minor-release updates |
+| `RFC 4` | Remote access to grids and GeoTIFF grids | PROJ 7.0 | Adds opt-in `libcurl` HTTP range reads (`PROJ_NETWORK=ON`), 16 KB chunk cache, and COG grids |
+| `RFC 5` | Adopt GeoTIFF-based grids for grids delivered with PROJ | PROJ 7.0 | Replaces `proj-datumgrid` NTv2/GTX archives with unified `OSGeo/PROJ-data` + `cdn.proj.org` |
+| `RFC 6` | Triangulation-based transformations | PROJ 7.2 | Adds `tinshift` JSON/barycentric TIN interpolation (extended to GeoPackage in PROJ 9.9) |
+| `RFC 7` | Drop Autotools, maintain CMake | PROJ 9.0 | Consolidates build, test, and `dist` packaging exclusively on CMake |
+| `RFC 8` | Embedding resource files into `libproj` | PROJ 9.6 | Embeds `proj.db` and `proj.ini` via C23 `#embed` or CMake fallback (`EMBED_RESOURCE_FILES`) |
+
+### AI/LLM Tool Policy & Copyright Hygiene
+
+`docs/source/community/ai_tool_policy.rst` (adapted from LLVM's policy) establishes a strict **human-in-the-loop** standard to prevent "extractive contributions" that shift review burden onto scarce maintainers:
+
+1. **Author accountability:** Contributors must read, understand, and verify every line of AI-assisted code or text before requesting review, and must be able to answer detailed questions during review.
+2. **Mandatory transparency:** Substantial AI-generated content (code, RFCs, issues, PR feedback) must be disclosed via PR checkboxes or commit trailers such as `Assisted-by: <tool>`. Autonomous bots (for example, `@claude` or unreviewed auto-commenters) are prohibited.
+3. **Extractive PR closure:** PRs judged unreviewed or net-negative in maintainer review cost are labeled `extractive` and closed if not substantially improved.
+4. **Copyright & licensing (`contributing.rst`):** Committers act as legal gatekeepers verifying that every contribution complies with PROJ's MIT/X license (`COPYING`), preserves existing copyright headers, and clears employer IP approval when written on work time.
+
+## Geodetic Registry Ingestion & SQLite Schema Migrations [Expert]
+
+PROJ's authoritative knowledge base (`proj.db`, ~10 MB on disk) is compiled deterministically at build time by `data/generate_proj_db.cmake` from concatenated SQL scripts in `data/sql/` (listed in `data/sql_filelist.cmake`).
+
+### Multi-Authority Ingestion Pipeline
+
+Maintainers regenerate upstream SQL fragments using Python ETL scripts in `PROJ/scripts/`:
+
+- **EPSG (`scripts/build_db.py`):** Ingests official IOGP EPSG PostgreSQL SQL dumps (`epsg.org`), generating `ellipsoid.sql`, `geodetic_datum.sql`, `geodetic_crs.sql`, `projected_crs.sql`, `vertical_crs.sql`, `compound_crs.sql`, `grid_transformation.sql`, `helmert_transformation.sql`, `concatenated_operation.sql`, `supersession.sql`, and `deprecation.sql`.
+- **ESRI (`scripts/build_db_from_esri.py`):** Populates `esri.sql` and maps Esri WKT1 projection conventions (`scripts/build_esri_projection_mapping.py`).
+- **IGN France (`scripts/build_db_create_ignf_from_xml.py`):** Generates `ignf.sql` from IGN's XML registry.
+- **IAU 2015 (`scripts/build_db_from_iau.py`):** Generates `iau.sql` for planetary/lunar CRSs (`celestial_body` table), paired with `versioned_auth_name_mapping.sql`.
+- **Nordic Geodetic Commission & Customizations:** Hand-curated `nkg.sql`, `customizations_early.sql`, `customizations.sql`, `grid_transformation_custom.sql`, and `other_transformation_custom.sql`.
+
+### Schema Design, Triggers, and MD5 Gatekeeping
+
+`data/sql/proj_db_table_defs.sql` uses two notable SQLite optimizations:
+
+1. **`WITHOUT ROWID` tables:** Primary keys like `(auth_name, code)` cluster data directly in B-trees, reducing lookup latency and database size.
+2. **`INTEGER_OR_TEXT` declared affinity:** A SQLite-legal custom type name containing `INT` gives integer codes (`4326`) compact integer storage while still allowing alphanumeric codes (`ESRI`/`PROJ` strings), shrinking `proj.db` from ~9 MB to ~8.4 MB (before recent EPSG expansions).
+
+Every schema change increments `DATABASE.LAYOUT.VERSION.MAJOR` (breaking table/column removal) or `DATABASE.LAYOUT.VERSION.MINOR` (backward-compatible additions) in both `data/sql/metadata.sql` (currently `1.7` alongside `EPSG v13.112` and `PROJ_DATA.VERSION 1.26`) and `src/iso19111/factory.cpp`.
+
+During CMake builds, `data/generate_proj_db.cmake` hashes the concatenated SQL (excluding `metadata` rows) and compares it against `data/sql/proj.db.sql.expected.md5`:
+
+```text
+  data/sql/*.sql  -->  generate_all_sql_in()  -->  Compute MD5 (strip metadata)
+                                                         |
+                              +--------------------------+--------------------------+
+                              | Matches proj.db.sql.expected.md5                    | Mismatch!
+                              v                                                     v
+                     Build proj.db                                     Re-run with EXTRA_VALIDATION=ON
+                     (or copy from                                     (enables consistency_checks_triggers.sql
+                      PROJ_DB_CACHE_DIR)                                & final_consistency_checks.sql)
+                                                                                    |
+                                                                                    v
+                                                                       Fail build with new MD5 for maintainer
+                                                                       to commit in proj.db.sql.expected.md5
+```
+
+This two-tier mechanism catches dangling foreign keys, deprecated ellipsoids referenced by active datums, or mismatched axis dimensions (`consistency_checks_triggers.sql`) automatically whenever a contributor edits any SQL file, without slowing down normal user builds.
+
+### JSON Schemas for Deformation and TIN Models
+
+Beyond tabular EPSG operations, `PROJ/data/` and `PROJ/schemas/` version JSON schemas for advanced crustal deformation and triangulation transformations:
+
+- `data/deformation_model.schema.json` (`deformation_model_master_file` v1.0): Validates metadata, authority contacts, coordinate epoch bounds, and spatial grid references for kinematic tectonic models (`+proj=defmodel`).
+- `data/triangulation.schema.json` (`triangulation_file` v1.0/v1.1): Validates vertex arrays, triangle indices, `fallback_strategy` (`none`, `nearest_side`, `nearest_centroid`), and source/target CRSs for `tinshift` (`RFC 6`, extended in PROJ 9.9 to GeoPackage storage via `src/transformations/tinshift_gpkg.cpp`).
+
+## `cdn.proj.org` COG Geodetic TIFF Standards & Licensing Curation [Advanced]
+
+Per `RFC 4` and `RFC 5`, `https://cdn.proj.org/` mirrors `OSGeo/PROJ-data` as a flat collection of Cloud Optimized Geodetic TIFF Grids (GTG), formally specified in `docs/source/specifications/geodetictiffgrids.rst`.
+
+### GTG Format Contract
+
+Maintainers enforce strict structural invariants on every grid uploaded to `PROJ-data`:
+
+- **TIFF 6.0 + GeoTIFF 1.1 (`OGC 19-008r4`):** Uses `ModelTiepointTag` and `ModelPixelScaleTag` (ignoring `ModelTransformationTag`), `GeodeticCRSGeoKey` for the interpolation CRS, and `VerticalGeoKey` for geoid models (for example, `GeodeticCRSGeoKey = 4326`, `VerticalGeoKey = 4979`).
+- **Grid registration (`GTRasterTypeGeoKey = PixelIsPoint`):** Matches legacy `.gsb` / `.gtx` node-centered semantics, avoiding the half-pixel `PixelIsArea` ambiguity documented in `BUG-016` (@sec-app-bugs), while PROJ's reader accepts both conventions cleanly.
+- **COG chunking (`256x256` tiles):** Grids larger than 256x256 are tiled (`TileWidth`, `TileHeight`, `TileOffsets`, `TileByteCounts`) so `PROJ_NETWORK=ON` can fetch localized regions via 16 KB HTTP byte-range requests without downloading entire continental files.
+- **Database cross-validation:** Every grid in `data/sql/grid_alternatives.sql` carries `original_grid_name`, `proj_grid_name` (`${cc}_${agency}_${name}.tif`), `old_proj_grid_name` (backward compatibility with legacy `proj-datumgrid` strings), `url`, `direct_download`, and `open_license`. Maintainers run `scripts/grid_checks.py` (`--not-in-grid-alternatives`, `--not-in-proj-data`, `--not-in-db`) to keep `proj.db` and `PROJ-data` strictly synchronized.
+- **Licensing curation:** Only grids with verifiable open licenses allowing unrestricted redistribution (such as public domain, CC0, CC-BY, or equivalent national open-data licenses) are mirrored on `cdn.proj.org` (`open_license = 1`); restricted third-party grids may appear in `grid_alternatives` with `open_license = 0` and `direct_download = 0` so local installations work if the user acquires the file independently.
+
+## C API vs. C++ ABI Stability Policies [Expert]
+
+Downstream Linux distributions, Conda-forge, and multi-library geospatial stacks (`GDAL`, `libgeotiff`, `Spatialite`) link dynamically against `libproj.so`. Protecting their binary compatibility is one of the maintainer's sharpest responsibilities:
+
+- **Hidden visibility by default:** `CMakeLists.txt` compiles all sources with `-fvisibility=hidden` (`CMAKE_C_VISIBILITY_PRESET hidden` and `CMAKE_CXX_VISIBILITY_PRESET hidden`). Only symbols explicitly annotated with `PROJ_DLL` (C) or `PROJ_GCC_DLL` (C++) are exported.
+- **SOVERSION discipline:** `CMakeLists.txt` sets `PROJ_SOVERSION 25` (`PROJ_BUILD_VERSION "${PROJ_SOVERSION}.${PROJ_VERSION}"`). Per `HOWTO-RELEASE.md` §1.1, maintainers must increment `PROJ_SOVERSION` whenever any public interface is removed or breaks binary compatibility (referencing the KDE C++ Binary Compatibility Guidelines).
+- **C API vs. C++ ABI asymmetry:** The C surface (`src/proj.h`) uses opaque pointers (`PJ*`, `PJ_CONTEXT*`, `PJ_AREA*`) and plain structs (`PJ_COORD`), making it straightforward to preserve ABI across minor releases. By contrast, C++ `osgeo::proj` headers (`include/proj/*.hpp`) expose classes, virtual tables, inline templates (`util::nn`), and `std::shared_ptr` layouts—where adding a virtual function, changing class member layout, or bumping C++ standard library ABIs can break C++ consumers even if source code compiles cleanly.
+- **Symbol auditing & experimental fence:** Maintainers track exported symbols with `scripts/dump_exported_symbols.sh` against `scripts/reference_exported_symbols.txt`, and isolate unstable C symbols in `src/proj_experimental.h` before promoting them to `src/proj.h`.
+
+## Release Management (`HOWTO-RELEASE.md` & PROJ 9.8/9.9) [Advanced]
+
+PROJ follows Semantic Versioning (`MAJOR.MINOR.PATCH`) via the three-phase release checklist in `HOWTO-RELEASE.md`:
+
+1. **Release Candidate (RC) phase:**
+   - Verify `PROJ_SOVERSION` in `CMakeLists.txt`; regenerate Sphinx-derived man pages with `scripts/update_man.sh`.
+   - Draft `NEWS.md` using `scripts/releasenotes.py`; update `CITATION.cff` (version and date-released, preserving Zenodo DOI) and `PROJ_DATA.VERSION` in `data/sql/metadata.sql`.
+   - Cut the maintenance branch `git branch x.y`, build clean tarballs via `cmake --build . --target dist` (note `BUG-013` in @sec-app-bugs: release tarballs currently omit standalone offline build instructions), sign/hash (`md5`), upload to `upload.osgeo.org:/osgeo/download/proj`, and announce on the PROJ mailing list with a >= 48-hour comment window before calling a PSC promotion motion.
+2. **Final release phase:**
+   - Update GitHub `STABLE_BRANCH` Actions variable, convert `NEWS.md` entries into `docs/source/news.rst`, update `docs/source/download.rst`, tag `x.y.z`, confirm Zenodo GitHub webhook archival, attach the `dist` archives to the GitHub Release (avoiding auto-generated GitHub source archives), and notify PROJ/MetaCRS lists plus `news_item@osgeo.org`.
+3. **Post-release phase:**
+   - Bump `PROJ_VERSION_*` in `src/proj.h`, `CMakeLists.txt`, `src/release.cpp`, and `docs/source/conf.py`, and activate the new ReadTheDocs version branch.
+
+Recent releases illustrate this discipline in action: **PROJ 9.8.1** issued an explicit warning regarding post-EPSG v12.033 national ETRS89 realizations, while **PROJ 9.9.0 / 9.9.1** updated to EPSG v13.102/v13.108, added `tmerczoned`, seismic bin grids (EPSG:9666/1049), `tinshift` GeoPackage support, `proj_crs_is_dynamic()`, and patched multiple memory-safety regressions uncovered through fuzzing and static analysis.
+
+## OSS-Fuzz & `PROJ_NETWORK` HTTP/TLS/SSRF Security [Expert]
+
+Because GDAL, PostGIS, and web map servers pass untrusted WKT, PROJJSON, PROJ strings, and grid files directly into `libproj`, PROJ maintains continuous fuzzing via Google's OSS-Fuzz (`test/fuzzers/proj_crs_to_crs_fuzzer.cpp` and `test/fuzzers/build.sh`).
+
+### Fuzzing Payoff in PROJ 9.9.1
+
+`proj_crs_to_crs_fuzzer.cpp` splits fuzzed byte streams (`max_len = 10000`) into source/target CRS strings and exercises `proj_create_crs_to_crs()`. Combined with grid-parser fuzzing and security audits, PROJ 9.9.1 fixed four notable memory-safety bugs recorded in `NEWS.md`:
+
+- **`#4861`:** Rejected too-short-but-non-zero HTTP range responses to prevent a heap buffer overflow when reading grids over the network.
+- **`#4869`:** Fixed integer overflow in `NTv2Grid::valueAt` line-buffer sizing.
+- **`#4882`:** Fixed off-by-one heap write in `GTiffGrid` `GDAL_METADATA` parsing.
+- **`#4907`:** Fixed integer overflow from oversized NTv1 grid dimensions.
+
+### `PROJ_NETWORK` HTTP, TLS, and SSRF Threat Model
+
+Inspecting `src/networkfilemanager.cpp` reveals defense-in-depth protections—and critical residual SSRF surfaces maintainers and server operators must understand:
+
+- **Opt-in network boundary (`NetworkFile::open`):** Even when `libcurl` is linked, remote grid access is disabled by default unless `PROJ_NETWORK=ON`, `network = on` in `proj.ini`, or `proj_context_set_enable_network(ctx, TRUE)` is invoked. `NetworkFile::open()` re-checks `proj_context_is_network_enabled(ctx)` directly so callers like `+proj=tinshift +file=https://...` cannot bypass the policy.
+- **Protocol & redirect restrictions (`CurlFileHandle`):** `networkfilemanager.cpp` explicitly restricts `CURLOPT_PROTOCOLS_STR` and `CURLOPT_REDIR_PROTOCOLS_STR` to `"http,https"` (blocking `file://`, `ftp://`, `gopher://`, etc.) and caps redirects at `CURLOPT_MAXREDIRS = 10`.
+- **TLS certificate validation:** Peer and host verification stay enabled by default; operators can supply custom corporate/container roots via `PROJ_CURL_CA_BUNDLE` / `ca_bundle_path` or opt into the OS trust store (`native_ca = on` / `CURLSSLOPT_NATIVE_CA`, added in PROJ 9.6). Only setting `PROJ_UNSAFE_SSL` disables `CURLOPT_SSL_VERIFYPEER` and `CURLOPT_SSL_VERIFYHOST` (never enable this in production).
+- **SSRF hazard with untrusted pipelines:** When a multi-tenant web service enables `PROJ_NETWORK=ON` and passes *arbitrary user-supplied* PROJ strings (`+proj=gridshift +grids=https://169.254.169.254/...` or `+proj=tinshift +file=http://internal-service/...`), `libcurl` will issue HTTP GET/range requests to arbitrary `http`/`https` hosts unless restricted! Server deployments accepting untrusted CRS/pipeline strings should either keep `PROJ_NETWORK=OFF` with pre-synced local `proj-data`, or install a custom allowlisting callback via `proj_context_set_network_callbacks()` that permits only trusted CDN prefixes (`https://cdn.proj.org/`).
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Monitor release candidates on the PROJ mailing list during the 48-hour promotion window and test your organization's coordinate benchmarks against RC tarballs before final release.
+- Audit `grid_alternatives.sql` entries for your country's datum transformations and report superseded operations or missing open-license grids.
+- Review `proj.org` documentation and release tarballs for packaging usability gaps (such as `BUG-013` missing build instructions in `dist` archives).
+
+### Contribution Topics for Developers
+
+- Expand `test/fuzzers/` with dedicated OSS-Fuzz targets for `GTiffGrid`, `NTv2Grid`, `tinshift` JSON/GPKG, and `defmodel` parsers (`#4861`, `#4869`, `#4882`, `#4907` highlight high-value attack surfaces).
+- Improve `data/generate_proj_db.cmake` and `scripts/build_db.py` validation checks and resolve `BUG-013` by including generated `INSTALL` build instructions inside `CPack` source tarballs.
+- Implement and document a reference SSRF-safe allowlisting wrapper using `proj_context_set_network_callbacks()` for cloud-native multi-tenant services enabling `PROJ_NETWORK=ON`.
+- Audit exported C++ symbols (`scripts/dump_exported_symbols.sh`) across minor releases and add automated ABI diff checks (`abidiff` / `libabigail`) to GitHub Actions CI.
+
+## References and Learning Resources
+
+### Primary Sources
+- [PROJ RFCs Index (`rfc-1` through `rfc-8`)](https://proj.org/en/stable/community/rfc/index.html)
+- [PROJ AI/LLM Tool Policy](https://proj.org/en/stable/community/ai_tool_policy.html)
+- [Geodetic TIFF Grids (GTG) Specification](https://proj.org/en/stable/specifications/geodetictiffgrids.html)
+- [PROJ `HOWTO-RELEASE.md`](https://github.com/OSGeo/PROJ/blob/master/HOWTO-RELEASE.md)
+- [OSS-Fuzz PROJ Integration](https://github.com/google/oss-fuzz/tree/master/projects/proj.4)
+
+### Wikipedia
+- [PROJ](https://en.wikipedia.org/wiki/PROJ)
+- [EPSG Geodetic Parameter Dataset](https://en.wikipedia.org/wiki/EPSG_Geodetic_Parameter_Dataset)
+- [Application binary interface](https://en.wikipedia.org/wiki/Application_binary_interface)
+- [Fuzzing](https://en.wikipedia.org/wiki/Fuzzing)
+- [Geodetic datum](https://en.wikipedia.org/wiki/Geodetic_datum)
+
+### YouTube Videos
+- [FOSS4GE 2024 | Introduction to Vertical Coordinate Systems](https://www.youtube.com/watch?v=tELPb9G64zU)
+- [2023 | Site Calibration with PROJ and WKT2 - Javier Jimenez Shaw](https://www.youtube.com/watch?v=dvHB-oFR0kQ)
+- [What You Should Know About Geographic (Datum) and Vertical Transformations](https://www.youtube.com/watch?v=Fh0EeB8rjys)

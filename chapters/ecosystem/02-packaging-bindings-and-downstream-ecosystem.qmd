@@ -1,0 +1,126 @@
+# Packaging, Language Bindings, and Downstream Ecosystem {#sec-packaging-ecosystem}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Expert | **Perspectives:** User / Contributor / Maintainer | **Scope:** Binary dependency diamonds, runtime collisions, packaging ecosystems, multi-language bindings, and downstream applications
+:::
+
+Almost nobody installs PROJ, GEOS, and GDAL in isolation. In practice, users consume the stack through Python wheels, `conda-forge` environments, Linux distribution packages, Docker containers, or desktop and database applications such as QGIS, PostGIS, and DuckDB. When those distribution channels overlap in the same process or host, subtle binary and data mismatches arise. Understanding how the stack is packaged, bound to host languages, and embedded into downstream applications prevents the hardest class of production deployment failures.
+
+![The Open Geospatial Stack Architecture: PROJ, GEOS, and GDAL](../../figures/fig11_stack_architecture.png){#fig-ecosystem-stack}
+
+## The Dependency Diamond Problem and Runtime Collisions [Intermediate to Advanced]
+
+PROJ, GEOS, and GDAL sit atop shared C/C++ infrastructure (`libsqlite3`, `libcurl`, `OpenSSL`, `libtiff`, `zlib`, `libzstd`, `libarrow`), and GDAL itself links both `libproj` and `libgeos_c` (`@fig-ecosystem-stack`). A **dependency diamond** occurs whenever two components in the same process pull in different builds or SOVERSIONs of a shared library:
+
+```text
+                [ Python / R / C++ Process ]
+               /             |              \
+        [ pyproj ]      [ shapely ]     [ osgeo.gdal / rasterio ]
+           |                 |                /          \
+     [ libproj A ]     [ libgeos B ]    [ libproj C ]  [ libgeos D ]
+           \                 |               /              /
+            +--------> [ libsqlite3 / libcurl / libtiff ] <+
+```
+
+Three collisions account for the majority of real-world environment bugs:
+
+1. **`PROJ_DATA` and `proj.db` version skew**: Starting with PROJ 9.1, `PROJ_LIB` was renamed `PROJ_DATA` (keeping `PROJ_LIB` only as a fallback). Every PROJ minor release checks `DATABASE.LAYOUT.VERSION.MAJOR` and `MINOR` inside `proj.db`. If a system-installed QGIS or PostGIS sets `PROJ_DATA=/usr/share/proj` globally, and you then run a `conda-forge` Python environment or a `pip`-installed `pyproj` wheel bundling a newer `libproj`, PROJ fails at runtime with `proj_create_from_database: Cannot find proj.db` or database layout mismatch errors.
+   - *Mitigation*: Since PROJ 6.1, paths configured programmatically via `proj_context_set_search_paths()` override `PROJ_DATA` (used by `pyproj` and `rasterio` to point at their private data directories). PROJ RFC 8 (PROJ 9.6) also supports embedding core resource files directly into `libproj` to eliminate external `proj.db` path fragility in minimal deployments.
+2. **Vendored wheel `libgeos` / `libproj` symbol clashes**: PyPI binary wheels (`shapely`, `pyproj`, `rasterio`, `pyogrio`) bundle mangled private copies of `libgeos` and `libproj` inside the wheel (`auditwheel` on Linux rewrites `SONAME`s and `RPATH` with `$ORIGIN`). If an un-mangled `osgeo.gdal` extension built against system `/usr/lib/libgdal.so` is imported in the same Python interpreter alongside a wheel that loads an un-namespaced `libtiff` or `libsqlite3`, the dynamic linker (`ld.so`) resolves symbols to whichever library loaded first -- triggering crashes inside `TIFFClientOpen` or `sqlite3_column_table_name`.
+3. **Internal vs. external `libtiff` / `libsqlite3`**: GDAL can build against system `libtiff` (required if you want shared system updates) or its vendored `libtiff`/`libgeotiff` (seen in GDAL's `alpine-small` and `ubuntu-small` Docker recipes). Mixing a third-party library linked against an older system `libtiff` (without `ZSTD` or `LERC` support) with a GDAL build expecting modern `libtiff` symbols requires build-time symbol renaming or strict environment isolation.
+
+## Packaging Ecosystems Compared [Intermediate to Expert]
+
+Each distribution channel makes a deliberate trade-off among ABI stability, plugin modularity, licensing purity, and installation convenience:
+
+| Ecosystem | Mechanism | Modularity & Driver Scope | ABI & Dependency Strategy | Ideal Use Case |
+|---|---|---|---|---|
+| **`conda-forge`** | Binary tarballs + solver (`conda`/`mamba`/`pixi`) | `libgdal-core` + modular plugins (`libgdal-arrow-parquet`, `libgdal-adbc`, `libgdal-netcdf`) | Unified `conda_build_config.yaml` ABI pins across `proj`, `geos`, `libarrow` | Reproducible Python/R/C++ science, CI, multi-OS laptops & HPC |
+| **DebianGIS / UbuntuGIS (`apt`)** | Shared `.deb` packages | Monolithic `libgdal` + `gdal-bin` + `python3-gdal` | Strict distro-wide SOVERSION pins, DFSG-free licensing only | Stable Linux servers, PostGIS/MapServer production hosts |
+| **Homebrew (`brew`)** | Bottles + source formulas | Full open-source `gdal` formula + `proj` + `geos` | Rolling upgrades synced to macOS SDK / `openssl` / `sqlite` | macOS & Linux local developer workstations |
+| **`vcpkg`** | Source/binary port manifests (`vcpkg.json`) | Feature flags (`gdal[geos,libxml2,parquet]`) | Per-project static or dynamic triplets (`x64-windows`, `x64-linux`) | Embedding PROJ/GEOS/GDAL into commercial or game/CAD C++ apps |
+| **OSGeo4W** | Curated Windows binary installer | Co-versioned `gdal`, `proj`, `geos`, `qgis`, `grass` | Single shared `OSGeo4W\bin` DLL tree | Windows GIS workstations & desktop batch processing |
+| **PyPI (`pip` wheels)** | `auditwheel` / `delocate` / `delvewheel` | `pyproj`, `shapely`, `rasterio`, `pyogrio` (note: no official `gdal` binary wheel!) | Self-contained vendored DLLs with mangled `SONAME`s | Pure-Python/pip virtualenvs without system admin rights |
+| **Official Docker (`ghcr.io/osgeo/gdal`)** | Multi-stage OCI images | `alpine-small` (~59 MB), `alpine-normal` (~282 MB), `ubuntu-small` (~385 MB), `ubuntu-full` (~1.48 GB) | Pre-verified runtime + `proj-data` (>700 MB in `ubuntu-full`) | Cloud microservices, serverless batch jobs, CI/CD pipelines |
+
+### Deep Dive: `conda-forge` Modular Feedstocks vs. PyPI `osgeo.gdal`
+
+Two packaging patterns deserve special attention from practitioners:
+
+1. **Modular `libgdal-core` in `conda-forge`**: Historically, installing `gdal` pulled in dozens of heavy transitive dependencies (`hdf4`, `hdf5`, `poppler`, `kea`, `tiledb`, `libarrow`). Modern `conda-forge` splits the feedstock into `libgdal-core` (permissive drivers + core utilities) plus on-demand deferred plugins enabled by GDAL RFC 96 (such as `libgdal-arrow-parquet` and `libgdal-adbc`). A container running `GeoParquet` + `COG` workflows installs only `libgdal-core` and `libgdal-arrow-parquet`, cutting image size and CVE surface dramatically.
+2. **Why `pip install gdal` behaves differently**: Unlike `pyproj`, `shapely`, `rasterio`, and `pyogrio`, `OSGeo/gdal` does not publish official precompiled binary wheels on PyPI because bundling 100+ external C/C++ codec libraries across `manylinux`, macOS, and Windows triggers severe ABI collisions with other geospatial wheels. Running `pip install gdal` compiles the SWIG extension from source against local headers (`libgdal-dev`), requiring the `pip` package version to match the installed `gdal-config --version` exactly.
+
+### Minimal Production Containers
+
+GDAL's upstream `docker/` directory (`gdal/docker/README.md`) maintains four canonical profiles tailored by image footprint and license posture:
+
+- **`ghcr.io/osgeo/gdal:alpine-small-latest` (~59 MB)**: Permissive licenses only (MIT/BSD/Apache); built-in raster/vector drivers, SQLite/GPKG, `/vsicurl/`, and PostgreSQL; **no** Python or GEOS.
+- **`ghcr.io/osgeo/gdal:alpine-normal-latest` (~282 MB)**: Adds Python bindings, `libgeos`, `libspatialite`, `libnetcdf`, `libhdf5`, `libparquet`, and `libjxl` (includes LGPL/GPL components).
+- **`ghcr.io/osgeo/gdal:ubuntu-small-latest` (~385 MB)**: glibc-based Ubuntu image with Python, `libgeos`, `libproj`, `JP2OpenJPEG`, `libzstd`, and `libspatialite`.
+- **`ghcr.io/osgeo/gdal:ubuntu-full-latest` (~1.48 GB)**: Nearly every open-source driver, Java JNI bindings, plus the complete >700 MB `proj-data` datum-grid archive.
+
+## Multi-Language Bindings Architecture [Intermediate to Advanced]
+
+How a language binds to `libproj`, `libgeos_c`, and `libgdal` dictates both ergonomics and memory safety:
+
+| Language | Primary Packages | Binding Technology | Memory & Concurrency Model |
+|---|---|---|---|
+| **Python** | `osgeo` (`gdal`/`ogr`/`osr`), `pyproj`, `shapely`, `rasterio`, `pyogrio` | SWIG (`osgeo`), Cython (`pyproj`, `rasterio`, `pyogrio`), C API + NumPy ufuncs (`shapely` 2.x) | `osgeo` wraps raw C++ pointers (requires `ds = None` to flush/close); `shapely` 2.x releases GIL inside vectorized ufuncs |
+| **R** | `sf`, `terra`, `stars`, `lwgeom`, `geos` | `Rcpp` C++ wrappers + `cpp11` (`geos`) | RAII smart pointers managed via R external pointers (`XPtr`), native Arrow integration via `geoarrow`/`nanoarrow` |
+| **Rust** | `gdal`, `geos`, `proj` (`georust`) | `bindgen` `-sys` FFI crates + safe idiomatic wrappers | Compile-time ownership & lifetime checks (`Dataset`, `Geometry`), thread-safe `Proj` context guards |
+| **C++** | Native `proj.h`, `geos_c.h`, `gdal_priv.h` | Direct header linkage via CMake `find_package(PROJ/GEOS/GDAL)` | **GEOS RFC 6**: always link `geos_c.h` (`libgeos_c`) rather than C++ headers unless compiling from source in lockstep |
+| **Java / Go** | `org.gdal.gdal` (JNI), `lukeroth/gdal` (`cgo`) | SWIG JNI / Go `cgo` | Explicit `.delete()` / `Close()` required to avoid leaking native C++ heap outside JVM/Go GC visibility |
+| **WebAssembly** | Pyodide (`shapely`, `pyproj`), `gdal3.js` | Emscripten (`wasm32`) + MEMFS / browser `fetch` | `proj.db` preloaded into virtual FS (or embedded via PROJ RFC 8); `/vsicurl/` backed by HTTP Range requests |
+
+## How Downstream Applications Orchestrate PROJ, GEOS, and GDAL [Intermediate]
+
+Downstream tools rarely reinvent geodesy, topology, or format parsers. Instead, each flagship application orchestrates PROJ, GEOS, and GDAL around its own execution engine:
+
+1. **QGIS**: Combines its own Qt rendering pipeline and expression engine with `QgsCoordinateTransform` (delegating to `libproj`), `QgsGeos` (wrapping `libgeos_c` for validity checks, snapping, buffers, and overlays), and `QgsGdalProvider` / `QgsOgrProvider` (reading and writing 200+ formats through `libgdal`).
+2. **PostGIS**: Links `libgeos_c` directly inside PostgreSQL backend workers for `ST_Intersects`, `ST_Union`, and `ST_CoverageClean`; links `libproj` directly for `ST_Transform` (caching `PJ*` pipelines per SRID pair in backend memory); and uses `libgdal` in `postgis_raster` (`ST_AsGDALRaster`, out-db raster access) as well as the `ogr_fdw` foreign data wrapper [@postgis_docs].
+3. **DuckDB Spatial**: Executes vectorized analytical SQL over GeoParquet and Apache Arrow buffers while embedding `GEOS` for geometry predicates/overlays, `PROJ` for `ST_Transform`, and `GDAL` (`ST_Read` and `COPY ... TO ... (FORMAT GDAL)`) as a universal bridge to legacy vector files (`GPKG`, `Shapefile`, `OpenFileGDB`).
+4. **PDAL (Point Data Abstraction Library)**: Reads and writes point clouds (`LAS`, `LAZ`, `COPC`, `E57`) natively while delegating CRS parsing (`OSR`), reprojection pipelines (`filters.reprojection` $\rightarrow$ `PROJ`), and DEM rasterization (`writers.gdal` $\rightarrow$ `GDAL`) to the OSGeo core trio.
+5. **GRASS GIS**: Maintains a strict topological vector model (shared boundaries and centroids rather than redundant Simple Feature polygons) and high-performance tiled raster/temporal engines, interfacing with external archives via `r.in.gdal`, `v.in.ogr`, `r.external`, and `libproj` (`g.proj`, `r.proj`, `v.proj`).
+6. **MapServer**: Serves OGC WMS, WFS, WCS, and OGC API endpoints by streaming rasters and vectors through GDAL/OGR, reprojecting map extents dynamically with PROJ, and evaluating geometric filters and spatial buffers via GEOS.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Report reproducible environment conflicts (for example, `PROJ_DATA` collisions between QGIS, `conda-forge`, and PyPI wheels) with exact `conda list` / `pip list` / `ldd` outputs.
+- Test and document minimal `conda-forge` (`libgdal-core` + selective plugins) and Docker (`alpine-small` / `ubuntu-small`) deployments for production cloud pipelines.
+- Contribute packaging benchmarks measuring container pull size, cold-start latency, and CVE counts across `conda-forge`, `apt`, and `ghcr.io/osgeo/gdal`.
+- Help verify multi-language binding examples (`pyogrio`, `sf`, `georust`) against new GDAL 3.13 / GEOS 3.15 / PROJ 9.x releases.
+
+### Contribution Topics for Developers
+
+- Maintain `conda-forge` feedstocks (`proj-feedstock`, `geos-feedstock`, `libgdal-feedstock`) and help coordinate ABI migrators across `libarrow`, `proj`, and `geos`.
+- Improve WebAssembly/Emscripten build recipes and browser `/vsicurl/` adapters for Pyodide and serverless edge runtimes.
+- Audit shared-library symbol visibility and `RPATH` isolation across `auditwheel`, `delocate`, `delvewheel`, and `vcpkg` ports.
+- Submit fixes to downstream `DuckDB Spatial`, `PDAL`, `QGIS`, or `PostGIS` adapters when new GDAL RFC 86 Arrow types or GEOS C API features arrive.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL Docker Images Documentation (`gdal/docker/README.md`)](https://gdal.org/en/stable/download.html#docker)
+- [GDAL RFC 96: Deferred Driver Plugin Loading](https://gdal.org/en/stable/development/rfc/rfc96_deferred_plugin_loading.html)
+- [PROJ RFC 8: Embedding Resource Files into `libproj`](https://proj.org/en/stable/community/rfc/rfc-8.html)
+- [GEOS RFC 6: Require Explicit Configure to Use the C++ API](https://libgeos.org/project/rfcs/rfc06/)
+- [conda-forge Documentation](https://conda-forge.org/docs/)
+- [PostGIS Documentation](https://postgis.net/documentation/)
+
+### Wikipedia
+- [Conda (package manager)](https://en.wikipedia.org/wiki/Conda_(package_manager))
+- [SWIG](https://en.wikipedia.org/wiki/SWIG)
+- [Application binary interface](https://en.wikipedia.org/wiki/Application_binary_interface)
+- [CMake](https://en.wikipedia.org/wiki/CMake)
+- [Spatial database](https://en.wikipedia.org/wiki/Spatial_database)
+- [QGIS](https://en.wikipedia.org/wiki/QGIS)
+- [PostGIS](https://en.wikipedia.org/wiki/PostGIS)
+
+### YouTube Videos
+- [GeoSoft Lesson 24 - Publishing Python Packages on conda-forge](https://www.youtube.com/watch?v=NNWhz7pqwCw)
+- [Geographic Software Design | Week 13: Create a conda-forge recipe for a Python package](https://www.youtube.com/watch?v=CJWP8BWQiYo)
+- [GeoSoft Lesson 25 - Updating a Python Package on conda-forge](https://www.youtube.com/watch?v=yVFDdI-0E1M)
+- [C++ Build Systems: Modern Tools & CMake Tutorial for Beginners](https://www.youtube.com/watch?v=TFJXbhXlEbw)
+- [FOSS4G - Geospatial analysis using python 101](https://www.youtube.com/watch?v=yHE28vep6EQ)

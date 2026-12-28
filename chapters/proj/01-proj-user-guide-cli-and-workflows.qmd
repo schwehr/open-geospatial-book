@@ -1,0 +1,354 @@
+# PROJ User Guide: Modern CRS Architecture, CLI Mastery, and Python Workflows {#sec-proj-user}
+
+::: {.chapter-meta}
+**Level:** Beginner to Intermediate | **Perspectives:** User | **Scope:** Modern PROJ 6--9 late-binding architecture, axis order rules, WKT2:2019 & PROJJSON, CLI tools (`projinfo`, `cs2cs`, `cct`, `proj`, `geod`, `projsync`, `gie`), `PROJ_NETWORK`, `pyproj` 3.7+, and Top 10 User Pitfalls
+:::
+
+PROJ is the geodetic engine beneath GDAL, QGIS, PostGIS, GeoPandas, and almost every open-source geospatial pipeline [@proj_docs]. For decades, users knew it as "PROJ.4"---a lightweight cartographic projection library configured with short `+proj=... +towgs84=...` strings. Starting with **PROJ 6 (2019)** and maturing through **PROJ 9.8/9.9 (2026)**, PROJ underwent a complete architectural transformation into an ISO 19111:2019 geodetic transformation engine backed by a relational SQLite registry (`proj.db`) and a network-aware Cloud Optimized GeoTIFF (COG) grid system.
+
+Understanding that modern architecture separates reliable, millimeter-to-centimeter workflows from silent multi-meter coordinate drift. This chapter walks through the PROJ 6--9 mental model, axis-order rules, declarative CRS encodings, all seven PROJ CLI executables, Python `pyproj` 3.7+ integration, and the ten most common user pitfalls.
+
+## Modern PROJ 6--9 Architecture (`proj.db` & Late Binding) [Beginner]
+
+Historically, "PROJ.4" used an **early-binding** model: every Coordinate Reference System (CRS) was forced to specify a transformation path *to WGS 84* at definition time via `+towgs84=` (a 3- or 7-parameter Helmert shift) or `+nadgrids=`, often hidden behind `+init=epsg:XXXX` dictionary files. Early binding breaks down in two ways:
+
+1. **Hub-and-spoke distortion:** WGS 84 is a *datum ensemble* spanning multiple realizations from 1987 to the present (`WGS 84 (Transit)` through `WGS 84 (G2296)`), carrying a built-in ensemble accuracy uncertainty of **2.0 m** (`ENSEMBLEACCURACY[2.0]`). Routing a high-precision European ETRS89-to-national-datum or North American NAD83(CORS96)-to-NAD83(2011) transformation *through* WGS 84 injects up to two meters of avoidable error.
+2. **Stale transformation metadata:** Baking one `+towgs84=` tuple into a CRS string freezes an engineering choice that depends on *which target CRS*, *which geographic region*, *which epoch*, and *which grid files* are actually available when coordinates are transformed.
+
+Modern PROJ replaces early binding with **late-binding transformation lookup** powered by `proj.db` (see @sec-stack-overview and @sec-foundations-geodesy):
+
+```text
+  Source CRS (e.g., EPSG:4269)  +  Target CRS (e.g., EPSG:6318)  +  Area / Epoch
+                                      |
+                                      v
+                        +---------------------------+
+                        |  proj.db (SQLite3) Query  |
+                        |  CoordinateOperation      |
+                        |  (Direct / Concatenated / |
+                        |   Grid / Helmert / Ballpark)
+                        +---------------------------+
+                                      |
+                                      v
+              Ordered Candidate Pipelines Ranked by Accuracy & Extent
+                                      |
+                                      v
+       +proj=pipeline +step +proj=axisswap ... +step +proj=gridshift ...
+```
+
+Instead of pivoting blindly through WGS 84, `projinfo` and `proj_create_crs_to_crs()` inspect `proj.db` for **direct transformations**, **concatenated operations** (such as multi-epoch NADCON5 chains), or **regional pivot CRSs** (such as ETRS89 or ITRF realizations), ranking candidates by published accuracy, spatial extent intersection, and local/remote grid availability. Legacy `+init=epsg:4326` and `+towgs84=` syntax should be avoided in new code; pass authoritative identifiers (`EPSG:4326`), WKT2:2019, or PROJJSON instead.
+
+![High-level architecture showing how PROJ sits below GEOS and GDAL as the geodetic engine resolving CRSs, pipelines, and datum shifts.](../../figures/fig11_stack_architecture.png){#fig-proj-stack fig-alt="Architecture diagram of PROJ, GEOS, and GDAL layers" width=92%}
+
+## Axis Order Rules: Authority vs. GIS Convention [Beginner]
+
+Nothing trips up more PROJ users than **axis order**. In EPSG and ISO 19111 definitions, **geodetic CRSs are almost always latitude-first (`lat, lon`)**, whereas projected CRSs like UTM are usually **easting-first (`E, N`)**, though some national projected CRSs (for example, `EPSG:5514` Krovak or certain Gauss-Kruger zones) use northing/westing or `N, E` order.
+
+By contrast, GIS formats such as GeoJSON, Shapefile, and screen-rendering pipelines overwhelmingly expect **longitude-first / easting-first (`X, Y`)** coordinates. Let's inspect `EPSG:4326` directly with `projinfo` (verified on `PROJ 9.8.1`):
+
+```bash
+$ projinfo EPSG:4326 --summary
+PROJ.4 string:
++proj=longlat +datum=WGS84 +no_defs +type=crs
+
+WKT2:2019 string:
+GEOGCRS["WGS 84",
+    ENSEMBLE["World Geodetic System 1984 ensemble",
+        MEMBER["World Geodetic System 1984 (Transit)"],
+        MEMBER["World Geodetic System 1984 (G730)"],
+        MEMBER["World Geodetic System 1984 (G873)"],
+        MEMBER["World Geodetic System 1984 (G1150)"],
+        MEMBER["World Geodetic System 1984 (G1674)"],
+        MEMBER["World Geodetic System 1984 (G1762)"],
+        MEMBER["World Geodetic System 1984 (G2139)"],
+        MEMBER["World Geodetic System 1984 (G2296)"],
+        ELLIPSOID["WGS 84",6378137,298.257223563,
+            LENGTHUNIT["metre",1]],
+        ENSEMBLEACCURACY[2.0]],
+    PRIMEM["Greenwich",0,
+        ANGLEUNIT["degree",0.0174532925199433]],
+    CS[ellipsoidal,2],
+        AXIS["geodetic latitude (Lat)",north,
+            ORDER[1],
+            ANGLEUNIT["degree",0.0174532925199433]],
+        AXIS["geodetic longitude (Lon)",east,
+            ORDER[2],
+            ANGLEUNIT["degree",0.0174532925199433]],
+    USAGE[
+        SCOPE["Horizontal component of 3D system."],
+        AREA["World."],
+        BBOX[-90,-180,90,180]],
+    ID["EPSG",4326]]
+```
+
+Notice two crucial facts in that output:
+
+1. `ORDER[1]` is `geodetic latitude (Lat)` and `ORDER[2]` is `geodetic longitude (Lon)`. Therefore `cs2cs EPSG:4326 EPSG:32610` expects **`lat lon`** input (`37.7749 -122.4194`), while low-level `proj +proj=utm +zone=10` operates strictly on **`lon lat`** (`-122.4194 37.7749`) because bare `+proj=` projection strings carry no CRS axis metadata.
+2. `CS[ellipsoidal,2]` proves `EPSG:4326` is strictly **2D** (`SCOPE["Horizontal component of 3D system."]`). Whenever 3D ellipsoidal heights are present, the correct WGS 84 geographic CRS is **`EPSG:4979`** (`CS[ellipsoidal,3]`).
+
+| Context / Tool | Input Order for `EPSG:4326` | Output Order for `EPSG:32610` | Why |
+|---|---|---|---|
+| `cs2cs EPSG:4326 EPSG:32610` | `lat lon` | `Easting Northing` | Honors `EPSG` authority axis order |
+| `proj +proj=utm +zone=10` | `lon lat` | `Easting Northing` | Low-level projection operator (`lam, phi`) |
+| `cct +proj=pipeline ...` | Matches first `+step` | Matches last `+step` | Explicit `+step +proj=axisswap` controls order |
+| `pyproj.Transformer.from_crs(4326, 32610)` | `lat lon` | `Easting Northing` | Authority order by default |
+| `pyproj.Transformer.from_crs(4326, 32610, always_xy=True)` | `lon lat` | `Easting Northing` | Calls `proj_normalize_for_visualization()` |
+| `OGC:CRS84` (GeoJSON RFC 7946) | `lon lat` | N/A | OGC CRS84 explicitly defines `lon, lat` |
+
+## WKT2:2019 and PROJJSON [Intermediate]
+
+PROJ strings (`+proj=...`) remain the native language for **coordinate operation pipelines** (`+proj=pipeline`), where step-by-step mathematical execution matters. However, as **CRS definitions**, PROJ strings are lossy: they omit datum ensembles, vertical datum realizations, axis names, extents, and authority codes.
+
+Modern applications store and exchange CRSs using **WKT2:2019** (ISO 19162:2019) or **PROJJSON** (a JSON Schema representation of ISO 19111:2019 maintained in `PROJ/schemas/v0.7/projjson.schema.json`). Both preserve full geodetic semantics, including dynamic CRSs, epochs, datum ensembles, and compound CRSs. You can inspect any CRS in PROJJSON directly:
+
+```bash
+$ projinfo EPSG:32610 -o PROJJSON | head -n 24
+PROJJSON:
+{
+  "$schema": "https://proj.org/schemas/v0.7/projjson.schema.json",
+  "type": "ProjectedCRS",
+  "name": "WGS 84 / UTM zone 10N",
+  "base_crs": {
+    "type": "GeographicCRS",
+    "name": "WGS 84",
+    "datum_ensemble": {
+      "name": "World Geodetic System 1984 ensemble",
+      "members": [
+        {
+          "name": "World Geodetic System 1984 (Transit)",
+          "id": {
+            "authority": "EPSG",
+            "code": 1166
+          }
+        },
+```
+
+For legacy compatibility, `projinfo` also emits `-o WKT1:GDAL` and `-o WKT1:ESRI`, though WKT1 loses datum ensembles, dynamic CRS metadata, and many modern vertical/geocentric distinctions. Always prefer `WKT2:2019` or `PROJJSON` for archival datasets and service APIs.
+
+## Command-Line Mastery (`proj 9.8.1`) [Beginner to Intermediate]
+
+PROJ ships seven core CLI utilities. Mastering which tool fits each job prevents most shell-pipeline mistakes.
+
+### `projinfo`: Inspecting CRSs and Discovering Candidate Operations
+
+Use `projinfo` before running any batch transformation to see *what* pipeline PROJ selects, its estimated accuracy, and whether any grid files are missing:
+
+```bash
+$ projinfo -s EPSG:4326 -t EPSG:32610 --spatial-test intersects --summary
+Candidate operations found: 1
+EPSG:16010, UTM zone 10N, 0 m, Between 126 deg W and 120 deg W, northern hemisphere between equator and 84 deg N, onshore and offshore.
+```
+
+Now contrast a trivial conversion (`EPSG:4326` to UTM) with a real datum transformation in California (`EPSG:4269` NAD83 to `EPSG:6318` NAD83(2011)) when `PROJ_NETWORK` is **off** (default) versus **on**:
+
+```bash
+$ projinfo -s EPSG:4269 -t EPSG:6318 --spatial-test intersects --summary
+Candidate operations found: 5
+EPSG:8971, NAD83 to NAD83(2011) (1), 1.0 m, United States (USA) - offshore Gulf of Mexico outer continental shelf (GoM OCS)...
+PROJ:NAD83_TO_NAD83_2011_CONUS, NAD83 to NAD83(2011) (NADCON5, CONUS), 0.1 m, United States (USA) - CONUS onshore ..., at least one grid missing
+PROJ:NAD83_TO_NAD83_2011_ALASKA, NAD83 to NAD83(2011) (NADCON5, Alaska), 0.17 m, United States (USA) - Alaska., at least one grid missing
+PROJ:NAD83_TO_NAD83_2011_PRVI, NAD83 to NAD83(2011) (NADCON5, PRVI), 0.18 m, Puerto Rico and US Virgin Islands - onshore., at least one grid missing
+unknown id, Ballpark geographic offset from NAD83 to NAD83(2011), unknown accuracy, World, has ballpark transformation
+```
+
+Look closely at `at least one grid missing`. If you run `cs2cs` without those grids or `PROJ_NETWORK=ON`, PROJ silently falls back to the **ballpark** transformation (zero datum shift!). Enabling `PROJ_NETWORK=ON` and narrowing the area with `--bbox` reveals the exact multi-step NADCON5 pipeline:
+
+```bash
+$ PROJ_NETWORK=ON projinfo -s EPSG:4269 -t EPSG:6318 --bbox -122.5,37.7,-122.3,37.8 -o PROJ
+Candidate operations found: 2
+-------------------------------------
+Operation No. 1:
+
+PROJ:NAD83_TO_NAD83_2011_CONUS, NAD83 to NAD83(2011) (NADCON5, CONUS), 0.1 m, United States (USA) - CONUS onshore ...
+
+PROJ string:
++proj=pipeline
+  +step +proj=axisswap +order=2,1
+  +step +proj=unitconvert +xy_in=deg +xy_out=rad
+  +step +proj=gridshift +grids=us_noaa_nadcon5_nad83_1986_nad83_harn_conus.tif
+  +step +proj=gridshift +no_z_transform
+        +grids=us_noaa_nadcon5_nad83_harn_nad83_fbn_conus.tif
+  +step +proj=gridshift +no_z_transform
+        +grids=us_noaa_nadcon5_nad83_fbn_nad83_2007_conus.tif
+  +step +proj=gridshift +no_z_transform
+        +grids=us_noaa_nadcon5_nad83_2007_nad83_2011_conus.tif
+  +step +proj=unitconvert +xy_in=rad +xy_out=deg
+  +step +proj=axisswap +order=2,1
+```
+
+Useful `projinfo` flags include `--searchpaths` (shows active resource search order), `--remote-data` (reports network status), `--list-crs` (lists database CRSs), `--hide-ballpark`, `--only-best` (via `cs2cs`), and `--3d` (promotes 2D CRSs to 3D).
+
+### `cs2cs`: CRS-to-CRS Coordinate Transformation
+
+`cs2cs` transforms coordinates between two CRS definitions using `proj_create_crs_to_crs()` under the hood. Compare San Francisco (`37.7749, -122.4194`) with and without `PROJ_NETWORK=ON`, and with a vertical geoid shift (`EPSG:4979` to `EPSG:4326+5773`, EGM96 orthometric height):
+
+```bash
+$ echo "37.7749 -122.4194" | cs2cs -d 4 EPSG:4326 EPSG:32610
+551130.7685	4180998.8815 0.0000
+
+# Without NADCON5 grids locally, cs2cs falls back to zero-shift ballpark:
+$ echo "37.7749 -122.4194" | cs2cs -d 6 EPSG:4269 EPSG:6318
+37.774900	-122.419400 0.000000
+
+# With PROJ_NETWORK=ON, the 4-grid NADCON5 chain runs (~0.85 m shift):
+$ echo "37.7749 -122.4194" | PROJ_NETWORK=ON cs2cs -d 6 EPSG:4269 EPSG:6318
+37.774907	-122.419404 0.000000
+
+# 3D WGS 84 ellipsoidal height 0.0 m -> EGM96 orthometric height (~+32.24 m):
+$ echo "37.7749 -122.4194 0.0" | cs2cs EPSG:4979 EPSG:4326+5773
+37.77	-122.42 32.24
+```
+
+Key `cs2cs` options: `-d <decimals>` sets decimal output precision, `-f <printf_fmt>` controls raw floating-point format, `-I` inverts source/target, `--only-best` fails rather than silently falling back to a lower-accuracy/ballpark operation when a grid is missing, and `--bbox` constrains area of interest.
+
+### `cct`: 4D Pipeline Execution (`Coordinate Conversion and Transformation`)
+
+`cct` executes explicit `+proj=pipeline` strings on 4D spatiotemporal tuples `(x, y, z, t)` without querying `proj.db` for CRS discovery. Unlike `cs2cs`, **`cct` expects coordinates in the exact units and axis order of the first pipeline step** (here we supply `lat lon z t` and start with `axisswap +order=2,1` and `unitconvert +xy_in=deg +xy_out=rad`):
+
+```bash
+$ echo "37.7749 -122.4194 0 2026.0" | \
+  cct -t 2026 +proj=pipeline \
+    +step +proj=axisswap +order=2,1 \
+    +step +proj=unitconvert +xy_in=deg +xy_out=rad \
+    +step +proj=utm +zone=10 +ellps=WGS84
+  551130.7685   4180998.8815        0.0000     2026.0000 2026.0
+```
+
+Use `cct -I` to run any invertible pipeline in reverse. Because `cct` performs zero guesswork, it is ideal for reproducible production scripts and kinematic transformations (`+proj=deformation`, `+proj=helmert` with rate terms `+dx`, `+rx`, `+t_epoch`).
+
+### `proj`: Classic Forward/Inverse Cartographic Projection
+
+The original `proj` utility projects geographic `(lon, lat)` directly to planar `(x, y)` (or inverse with `-I`) using a single map projection rather than datum shifts:
+
+```bash
+$ echo "-122.4194 37.7749" | proj +proj=utm +zone=10 +ellps=WGS84
+551130.77	4180998.88
+```
+
+Use `proj -V` (or `-S`) when inspecting scale factor distortions ($h$, $k$), meridian convergence, and Tissot indicatrix parameters at a point (see @sec-foundations-geodesy).
+
+### `geod`: Exact Ellipsoidal Geodesics
+
+`geod` computes direct and inverse ellipsoidal geodesic problems using Charles Karney's algorithm (`src/geodesic.c`) [@karney2013], avoiding the antipodal convergence failures of Vincenty (1975) (see `BUG-015` in @sec-app-bugs). Computing the shortest path from San Francisco (`37.7749, -122.4194`) to London (`51.5074, -0.1278`) on WGS 84:
+
+```bash
+$ echo "37.7749 -122.4194 51.5074 -0.1278" | geod -I +ellps=WGS84
+32d36'54.227"	-43d9'7.874"	8638729.562
+```
+
+This reports forward azimuth ($32^\circ 36' 54.227''$), reverse azimuth ($-43^\circ 9' 7.874''$), and ellipsoidal distance ($8,638,729.562\text{ m}$) accurate to ~15 nanometers.
+
+### `projsync` and `gie`
+
+`projsync` downloads grids from `https://cdn.proj.org` into your user-writable directory (`~/.local/share/proj` on Linux) or a target directory for offline or air-gapped deployments:
+
+```bash
+# Preview which US NOAA grids intersect a bounding box without downloading:
+$ projsync --bbox -123,37,-122,38 --dry-run --list-files
+```
+
+`gie` (Geospatial Integrity Investigation Environment) is PROJ's declarative regression-test runner, equally handy for users validating custom pipelines:
+
+```bash
+$ printf '<gie>\noperation +proj=utm +zone=10 +ellps=WGS84\ntolerance 1 mm\naccept -122.4194 37.7749\nexpect 551130.7685 4180998.8815\n</gie>\n' | gie -v /dev/stdin
+total:  1 tests succeeded,  0 tests skipped,  0 tests failed.
+```
+
+## `PROJ_NETWORK=ON` vs. Offline `proj-data` [Intermediate]
+
+PROJ locates `proj.db`, `proj.ini`, and grid files through a deterministic search path inspected via `projinfo --searchpaths` (on this machine: `/usr/local/google/home/schwehr/.local/share/proj` followed by `/usr/share/proj`). You can override search locations with `PROJ_DATA` (which replaced the deprecated `PROJ_LIB` variable in PROJ 9.1).
+
+When a grid referenced by `proj.db` (`grid_alternatives` table) is absent locally, PROJ offers two deployment modes:
+
+| Mode | Configuration | Storage Footprint | Best For | Risks / Trade-offs |
+|---|---|---|---|---|
+| **Network on-demand** | `PROJ_NETWORK=ON` (or `network = on` in `proj.ini`) | ~300 MB SQLite chunk cache (`cache_size_MB = 300`, 16 KB HTTP range reads) | Developer laptops, cloud workers, global jobs | Requires outbound HTTPS to `cdn.proj.org`; first hit incurs latency |
+| **Selective offline** | `projsync --bbox ...` or `--source-id us_noaa` | Tens of MB for regional grids | Air-gapped CI, deterministic containers | Missing grids outside region fall back to ballpark unless `--only-best` is set |
+| **Full offline bundle** | Unpack `proj-data` archive into `PROJ_DATA` | >600 MB | Immutable offline servers / HPC clusters | Large image size; must refresh periodically |
+
+To prevent silent accuracy degradation when grids are missing offline, enable `--only-best` in `cs2cs`, `ONLY_BEST=YES` in C/Python API options, or `only_best_default = on` in `proj.ini` (added in PROJ 9.2).
+
+## `pyproj` 3.7+ Workflows in Python [Beginner to Intermediate]
+
+`pyproj` wraps PROJ's C API directly in Cython (verified locally with `pyproj 3.7.2` linked against `PROJ 9.8.1`). Three classes cover 95% of Python geospatial engineering:
+
+```python
+from pyproj import CRS, Geod, Transformer
+
+crs_geo = CRS.from_epsg(4326)
+crs_utm = CRS.from_epsg(32610)
+print([(a.name, a.direction) for a in crs_geo.axis_info])
+# [('Geodetic latitude', 'north'), ('Geodetic longitude', 'east')]
+
+# Authority order (lat, lon) vs GIS order (lon, lat):
+t_auth = Transformer.from_crs(crs_geo, crs_utm)
+t_xy = Transformer.from_crs(crs_geo, crs_utm, always_xy=True)
+
+print(t_auth.transform(37.7749, -122.4194))  # (551130.7684812841, 4180998.8814990623)
+print(t_xy.transform(-122.4194, 37.7749))    # (551130.7684812841, 4180998.8814990623)
+
+# Exact Karney ellipsoidal geodesic:
+geod = Geod(ellps="WGS84")
+az12, az21, dist_m = geod.inv(-122.4194, 37.7749, -0.1278, 51.5074)
+print(f"az12={az12:.4f} deg, dist={dist_m:.3f} m")
+# az12=32.6151 deg, dist=8638729.562 m
+```
+
+Best practices for `pyproj` 3.7+:
+
+- **Construct `Transformer` once and reuse it** across NumPy arrays or chunks (`transformer.transform(xs, ys)`). Creating a new `Transformer` per point repeatedly queries `proj.db` and destroys performance.
+- **Set `always_xy=True` explicitly** when consuming `(lon, lat)` GeoJSON, Shapely geometries, or raster bounds, and remember that `Transformer` instances are *not* guaranteed thread-safe if mutated concurrently—create one per worker thread/process or rely on vectorized NumPy batches.
+- **Use `TransformerGroup(src, dst)`** when debugging missing grids or inspecting `best_available` vs. degraded operations, and pass `only_best=True` when strict accuracy guarantees are required.
+- **Enable network access cleanly** via `pyproj.network.set_network_enabled(True)` or `PROJ_NETWORK=ON` before constructing transformers.
+
+## Top 10 PROJ User Pitfalls [Beginner to Intermediate]
+
+1. **Confusing `EPSG:4326` (2D) with `EPSG:4979` (3D):** Many tutorials—including external educational videos (`BUG-020` in @sec-app-bugs)—incorrectly describe `EPSG:4326` as "3D WGS 84." In reality, `EPSG:4326` has `CS[ellipsoidal,2]` and ignores vertical datum semantics; use `EPSG:4979` (`CS[ellipsoidal,3]`) whenever ellipsoidal height ($h$) is present.
+2. **Ignoring the WGS 84 2.0 m datum ensemble:** Transforming precise static or kinematic survey data (such as `NAD83(2011)` or `ETRF2000`) *to or through* `EPSG:4326` invokes `World Geodetic System 1984 ensemble` (`ENSEMBLEACCURACY[2.0]`), introducing up to 2 m of irreducible ambiguity. Target a specific realization such as `WGS 84 (G2139)` (`EPSG:9754`) or `ITRF2020` (`EPSG:9989`) when decimeter precision matters.
+3. **Mixing `lat, lon` and `lon, lat` axis order:** Passing `(lon, lat)` into `cs2cs EPSG:4326 EPSG:32610` treats longitude `-122.4` as latitude (clamped/invalid) or swaps coordinates silently in Europe (`48, 2`). Always verify axis order with `projinfo` or enable `always_xy=True`.
+4. **Silent ballpark fallback when grids are missing:** Without `PROJ_NETWORK=ON` or local grids, `cs2cs EPSG:4269 EPSG:6318` falls back to a zero-shift ballpark operation. Use `projinfo` first and pass `--only-best` (`ONLY_BEST=YES`) in production pipelines.
+5. **Using deprecated `+init=epsg:...` and `+towgs84=` strings:** Legacy `+init=` syntax forces PROJ 4 early-binding logic, bypassing `proj.db`'s multi-step grid and epoch selection. Replace `+init=epsg:4326` with `EPSG:4326` or WKT2:2019.
+6. **Passing degrees into `cct` or `proj_trans` C pipelines:** `cs2cs` converts inputs according to CRS units (degrees), whereas `cct` pipelines and the `proj_trans()` C API operate in the native units of the pipeline's first step—typically **radians** for geographic steps unless `+proj=unitconvert +xy_in=deg +xy_out=rad` is included.
+7. **Mixing ellipsoidal heights ($h$) and orthometric heights ($H$):** GPS receivers report ellipsoidal height above WGS 84 (`EPSG:4979`), whereas DEMs and engineering surveys use orthometric/gravity-related height (`EPSG:5773` EGM96, `EPSG:5703` NAVD88). Transforming horizontal CRS without a compound vertical CRS leaves a ~20--100 m geoid offset ($N = h - H$) uncorrected.
+8. **Transforming dynamic CRSs without a coordinate epoch:** Dynamic frames (`ITRF2014`, `ITRF2020`, `WGS 84 (G2139)`) move continuously with tectonic plates (~2--7 cm/yr). Leaving out `--s_epoch` / `--t_epoch` (or `CoordinateMetadata` in WKT2) prevents kinematic plate-motion corrections; PROJ 9.9 added `proj_crs_is_dynamic()` so `cs2cs` warns when epochs are omitted.
+9. **Using the retired `PROJ_LIB` variable or mismatched `proj.db`:** PROJ 9.1+ standardized on `PROJ_DATA` (deprecating `PROJ_LIB`). Pointing `PROJ_DATA` to an older Conda/system `proj.db` causes `DATABASE.LAYOUT.VERSION` incompatibilities or missing-authority errors.
+10. **Writing raw Vincenty 1975 geodesic formulas instead of `geod` / `pyproj.Geod`:** Custom Vincenty loops diverge on nearly antipodal points (`BUG-015`). PROJ's `geod` and `pyproj.Geod` embed Karney's guaranteed-convergent algorithm [@karney2013].
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Report confusing or ambiguous `projinfo` candidate rankings (for example, unexpected ballpark fallbacks or missing extent intersections) with exact `--bbox` and `--spatial-test` commands on the PROJ mailing list or issue tracker.
+- Improve `docs/source/usage/` tutorials and worked CLI examples in `OSGeo/PROJ` for compound 3D/vertical CRSs and dynamic epoch workflows.
+- Audit external tutorials, QGIS/GDAL guides, and Wikipedia pages for `EPSG:4326` vs. `EPSG:4979` misstatements (`BUG-020`) and submit constructive corrections.
+- Test regional transformation grids via `PROJ_NETWORK=ON` and report missing open-license national grids that could be added to `OSGeo/PROJ-data`.
+
+### Contribution Topics for Developers
+
+- Build CLI integration tests in `test/cli/` covering `--only-best`, dynamic CRS epoch warnings (`proj_crs_is_dynamic()`), and compound vertical transformations.
+- Contribute higher-level `pyproj` cookbook examples and performance benchmarks for batch transformation over Apache Arrow / GeoParquet arrays.
+- Add `gie` test cases (`test/gie/`) reproducing real-world survey benchmarks from national mapping agencies to guard against future `proj.db` regressions.
+- Implement diagnostic warnings in downstream tools (GDAL, GeoPandas, PostGIS wrappers) when `proj_trans()` selects a ballpark fallback operation.
+
+## References and Learning Resources
+
+### Primary Sources
+- [PROJ Official Documentation](https://proj.org/en/stable/)
+- [PROJ CLI Tools Reference (`projinfo`, `cs2cs`, `cct`, `geod`, `projsync`, `gie`)](https://proj.org/en/stable/apps/index.html)
+- [PROJ Resource Files & Network Access](https://proj.org/en/stable/usage/network.html)
+- [pyproj Documentation](https://pyproj4.github.io/pyproj/stable/)
+- [OGC/ISO 19111: Referencing by Coordinates](https://www.ogc.org/standard/crs/)
+
+### Wikipedia
+- [PROJ](https://en.wikipedia.org/wiki/PROJ)
+- [EPSG Geodetic Parameter Dataset](https://en.wikipedia.org/wiki/EPSG_Geodetic_Parameter_Dataset)
+- [Well-known text representation of coordinate reference systems](https://en.wikipedia.org/wiki/Well-known_text_representation_of_coordinate_reference_systems)
+- [Spatial reference system](https://en.wikipedia.org/wiki/Spatial_reference_system)
+- [Geodetic datum](https://en.wikipedia.org/wiki/Geodetic_datum)
+- [Geodesics on an ellipsoid](https://en.wikipedia.org/wiki/Geodesics_on_an_ellipsoid)
+
+### YouTube Videos
+- [2023 | Introduction to Coordinate Systems - Javier Jimenez Shaw](https://www.youtube.com/watch?v=4OOGVIajt9Y)
+- [FOSS4GE 2024 | Introduction to Vertical Coordinate Systems](https://www.youtube.com/watch?v=tELPb9G64zU)
+- [Coordinate Reference System Explained: Coordinate Reference Systems And Geodetic Transformation](https://www.youtube.com/watch?v=E-fdbXd606s) *(Note: see `BUG-020` in @sec-app-bugs regarding the narration's `EPSG:4326` 2D vs. `EPSG:4979` 3D conflation.)*
+- [What You Should Know About Geographic (Datum) and Vertical Transformations](https://www.youtube.com/watch?v=Fh0EeB8rjys)
+- [Transform Coordinates between Different Reference Systems using Python Pyproj Library | WGS84 | EPSG](https://www.youtube.com/watch?v=wIWzjMiYjeY)

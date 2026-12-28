@@ -1,0 +1,260 @@
+# GEOS Architecture, Algorithms & Contributing {#sec-geos-contributor}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Expert | **Perspectives:** Contributor | **Scope:** Thread-safe `_r` C API, C++ architecture, DoubleDouble arithmetic, `OverlayNG`, `RelateNG`, `coverage/`, `MakeValid`, spatial indexes, CMake/ASan/UBSan builds, TUT & XMLTester suites, JTS porting discipline, and open bugs
+:::
+
+Contributing effectively to `libgeos/geos` requires understanding a deliberate architectural split: external callers interact with a strict, opaque, thread-safe **C API** (`capi/`), while core computational geometry lives inside a modern C++17 **class hierarchy** (`include/geos/`, `src/`) closely synchronized with LocationTech JTS [@geos_docs]. This chapter dissects both layers from verified upstream files, walks through building and testing with sanitizers, and examines real open bugs (`BUG-005`, `BUG-006`, `BUG-007`, and `BUG-014`).
+
+## The Mandatory Reentrant `_r` C API [Intermediate]
+
+Every supported GEOS embedding -- PostGIS, GDAL/OGR, Shapely, R `sf` -- binds to `geos_c.h` (generated at CMake configure time from `capi/geos_c.h.in`) and `capi/geos_ts_c.cpp`. As documented in GEOS RFC 3 and `capi/geos_c.h.in`:
+
+- **Non-`_r` functions are unsafe for concurrent programs:** In `capi/geos_c.cpp`, legacy entry points (`initGEOS`, `GEOSIntersection`, `GEOSBuffer`) delegate to a single process-wide global handle `GEOSContextHandle_t handle = NULL;`. Two worker threads calling non-`_r` functions race on `handle->msgBuffer`, notice/error callbacks, and curve-conversion settings.
+- **`GEOS_USE_ONLY_R_API` enforces thread safety at compile time:** Defining `#define GEOS_USE_ONLY_R_API` before `#include <geos_c.h>` (`capi/geos_c.h.in` lines 2625--7595) strips every legacy non-reentrant symbol from the header while retaining `GEOSversion()`, `GEOSrevision()`, and all `_r` functions. New C/C++ bindings and drivers should always define `GEOS_USE_ONLY_R_API`.
+
+### Inside `GEOSContextHandle_HS` and the C++ Exception Boundary
+
+An opaque `GEOSContextHandle_t` (`typedef struct GEOSContextHandle_HS *GEOSContextHandle_t;`) must be created per thread (or per thread-confined session) with `GEOS_init_r()` and destroyed with `GEOS_finish_r()`. Inspecting `capi/geos_ts_c.cpp` reveals what the handle actually owns:
+
+- `const GeometryFactory* geomFactory`: Default `GeometryFactory::getDefaultInstance()` used when creating geometries.
+- `char msgBuffer[1024]`: Per-context scratch buffer for formatting notice and error messages (`NOTICE_MESSAGE`, `ERROR_MESSAGE`).
+- `GEOSMessageHandler_r noticeMessageNew` / `errorMessageNew` plus `void* noticeData` / `errorData`: Reentrant callbacks registered via `GEOSContext_setNoticeMessageHandler_r()` and `GEOSContext_setErrorMessageHandler_r()` (preferring `void *userdata` over legacy `printf`-style varargs handlers).
+- `interrupt_cb` and `progress_cb`: Per-context interruption (`GEOSContext_setInterruptCallback_r`) and progress hooks (`GEOSContext_setProgressCallback_r`).
+- `std::optional<GEOSLineToCurveParams>` and `std::optional<GEOSCurveToLineParams>`: Thread-local settings governing automatic curve stroking or fitting.
+
+Crucially, C callers cannot catch C++ exceptions across `extern "C"` boundaries without undefined behavior. Every `_r` entry point in `capi/geos_ts_c.cpp` wraps its C++ lambda inside `execute(extHandle, ...)` (lines 626--685):
+
+```cpp
+template<typename InterruptManagerType=InterruptManager,
+         typename ProgressManagerType=DefaultProgress, typename F>
+inline auto execute(GEOSContextHandle_t extHandle, ..., F&& f) {
+    ...
+    InterruptManagerType ic(handle);
+    ProgressManagerType pc(handle);
+    try {
+        return f();
+    } catch (const std::exception& e) {
+        handle->ERROR_MESSAGE("%s", e.what());
+    } catch (...) {
+        handle->ERROR_MESSAGE("Unknown exception thrown");
+    }
+    return errval;
+}
+```
+
+Thus, a C++ `TopologyException` or `IllegalArgumentException` never unwinds through C frames; it routes cleanly to `handle->ERROR_MESSAGE(...)` and returns `NULL`, `0`, or a sentinel error value (`2` for char boolean predicates).
+
+### Core C API Handles and Memory Ownership
+
+Every object returned by `_r` constructors must be released with its matching destructor (and raw `char*` / `unsigned char*` buffers returned by WKT/WKB/GeoJSON writers must be freed via `GEOSFree_r(handle, ptr)`):
+
+```c
+#define GEOS_USE_ONLY_R_API
+#include <geos_c.h>
+#include <stdio.h>
+
+static void on_error(const char *msg, void *userdata) {
+    (void)userdata;
+    fprintf(stderr, "GEOS error: %s\n", msg);
+}
+
+int check_points_in_polygon(const GEOSGeometry *poly,
+                            const double *xs, const double *ys, size_t n) {
+    GEOSContextHandle_t ctx = GEOS_init_r();
+    GEOSContext_setErrorMessageHandler_r(ctx, on_error, NULL);
+
+    /* Build a PreparedGeometry index once for repeated point queries */
+    const GEOSPreparedGeometry *prep = GEOSPrepare_r(ctx, poly);
+    GEOSSTRtree *tree = GEOSSTRtree_create_r(ctx, 10);
+
+    int hits = 0;
+    for (size_t i = 0; i < n; ++i) {
+        /* Fast coordinate-only XY test avoids allocating Point objects */
+        if (GEOSPreparedIntersectsXY_r(ctx, prep, xs[i], ys[i]) == 1) {
+            /* Example allocating an explicit Point when covers() is needed */
+            GEOSCoordSequence *seq = GEOSCoordSeq_createWithDimensions_r(ctx, 1, 0, 0);
+            GEOSCoordSeq_setXY_r(ctx, seq, 0, xs[i], ys[i]);
+            GEOSGeometry *pt = GEOSGeom_createPoint_r(ctx, seq); /* transfers seq */
+            if (GEOSPreparedCovers_r(ctx, prep, pt) == 1) {
+                hits++;
+            }
+            GEOSGeom_destroy_r(ctx, pt);
+        }
+    }
+
+    GEOSSTRtree_destroy_r(ctx, tree);
+    GEOSPreparedGeom_destroy_r(ctx, prep);
+    GEOS_finish_r(ctx);
+    return hits;
+}
+```
+
+Notice two subtle ownership invariants verified in `capi/geos_c.h.in` and `geos_ts_c.cpp`:
+
+1. `GEOSGeom_createPoint_r`, `GEOSGeom_createLineString_r`, `GEOSGeom_createPolygon_r`, and `GEOSGeom_createCollection_r` **take ownership** of the passed `GEOSCoordSequence*` or child `GEOSGeometry*` array; callers must not destroy them separately once transferred.
+2. `GEOSCoordSeq_createWithDimensions_r(ctx, size, hasZ, hasM)` (added in GEOS 3.14 alongside `GEOSCoordSeq_hasZ_r`, `GEOSCoordSeq_hasM_r`, `GEOSCoordSeq_setM_r`, and `GEOSCoordSeq_getM_r`) explicitly selects `XY`, `XYZ`, `XYM`, or `XYZM` storage; calling `GEOSCoordSeq_setOrdinate_r` for a missing dimension now returns an error (`GH-1245`).
+
+## C++ Core Internals & Algorithm Architecture [Advanced]
+
+Behind `capi/geos_ts_c.cpp`, GEOS organizes its C++17 codebase under `include/geos/` and `src/` into mirror namespaces matching JTS packages:
+
+| Namespace / Directory | Key Classes | Architectural Responsibility |
+|---|---|---|
+| `geos::math` (`include/geos/math/DD.h`) | `DD` | 106-bit DoubleDouble extended-precision arithmetic |
+| `geos::algorithm` (`include/geos/algorithm/`) | `Orientation`, `LineIntersector`, `Distance` | Exact orientation predicates, segment intersections, hulls |
+| `geos::geom` (`include/geos/geom/`) | `Geometry`, `CoordinateSequence`, `CircularString` | Immutable-style geometry hierarchy & packed coordinate storage |
+| `geos::operation::overlayng` | `OverlayNG`, `OverlayNGRobust`, `EdgeNodingBuilder` | Next-gen planar noding, snap rounding, and set operations |
+| `geos::operation::relateng` | `RelateNG`, `RelateGeometry`, `TopologyComputer` | Short-circuiting DE-9IM evaluation and prepared predicates |
+| `geos::coverage` | `CoverageValidator`, `CoverageUnion`, `CoverageSimplifier`, `CoverageCleaner` | Polygonal mosaic validation, union, VW simplification, cleaning |
+| `geos::operation::valid` & `geom::util` | `IsValidOp`, `MakeValid`, `GeometryFixer` | OGC topology validation and `linework` / `structure` repair |
+| `geos::index::strtree` & `shape::fractal` | `TemplateSTRtree`, `STRtree`, `HilbertEncoder` | Packed R-trees and Hilbert curve spatial sorting |
+
+### Extended Precision: `geos::math::DD` and `algorithm::Orientation`
+
+Standard IEEE-754 `double` gives 53 bits of significand ($\approx 15$--$17$ decimal digits) [@goldberg1991]. In a 2D orientation determinant for three nearly collinear points $(p_1, p_2, q)$:
+
+$$
+\det = (p_{2,x} - p_{1,x})(q_y - p_{1,y}) - (p_{2,y} - p_{1,y})(q_x - p_{1,x}),
+$$
+
+large base coordinates (such as UTM eastings/northings around $5 \times 10^6\text{ m}$) consume ~23 bits before subtraction, leaving catastrophic cancellation when two nearly equal products subtract (@sec-foundations-math). As documented in `include/geos/math/DD.h` and `src/math/DD.cpp`, GEOS solves this with **`geos::math::DD`** (*DoubleDouble*): a pair $(hi, lo)$ of IEEE-754 doubles representing $x = hi + lo$ with $|lo| \le 0.5\,\text{ulp}(hi)$, delivering **106 bits** ($\approx 30$ decimal digits) of significand via Knuth/Dekker error-free transformations (`SPLIT = 134217729.0`, i.e., $2^{27} + 1$) [@shewchuk1997].
+
+`geos::algorithm::Orientation::index(p1, p2, q)` (`include/geos/algorithm/Orientation.h`) uses fast floating-point filtering first and escalates to `DD` determinants whenever the result is within floating-point error bounds, returning `LEFT` (`1`), `RIGHT` (`-1`), or `COLLINEAR` (`0`). For rings, `Orientation::isCCW` verifies valid rings cleanly (including collapsed flat segments at the top), whereas `Orientation::isCCWArea` computes signed area so self-intersecting rings still report the orientation of their largest enclosed region (critical inside `BufferOp`).
+
+### `OverlayNG` Pipeline
+
+`geos::operation::overlayng::OverlayNG` structures every Boolean overlay into four clean stages:
+
+1. **Envelope clipping (`RobustClipEnvelopeComputer` / `RingClipper`):** For `INTERSECTION` and `DIFFERENCE`, edges far outside the overlap envelope are clipped or skipped before noding.
+2. **Noding (`EdgeNodingBuilder`):** Extracts edges and invokes a `Noder`: `MCIndexNoder` (with `ValidatingNoder`) for floating precision, or `SnapRoundingNoder` when a fixed `PrecisionModel` (`grid_size`) is active.
+3. **Graph construction & labeling (`OverlayGraph`, `OverlayLabeller`):** Builds directed half-edges around intersection nodes and labels each side (`INTERIOR`, `BOUNDARY`, `EXTERIOR`) for inputs A and B.
+4. **Result extraction (`PolygonBuilder`, `LineBuilder`, `OverlayPoints`):** Extracts maximal rings, assigns holes, merges lines, and deduplicates output points.
+
+When callers invoke `OverlayNGRobust::Overlay` (`src/operation/overlayng/OverlayNGRobust.cpp`), GEOS tries floating-point noding first for maximum coordinate fidelity; if a `TopologyException` occurs (and inputs contain no curved components), it escalates to `overlaySnapTries` (`SnappingNoder` with $10\times$ widening tolerance) and finally `overlaySR` (heuristic fixed-precision `SnapRoundingNoder`).
+
+### `RelateNG` Architecture
+
+Introduced in GEOS 3.13 (`include/geos/operation/relateng/RelateNG.h`), `RelateNG` unified `RelateOp` and `PreparedGeometry` into one architecture:
+
+- **Short-circuit evaluation:** Instead of materializing the full 9-cell DE-9IM matrix up front, `TopologyPredicate` subclasses (`IMPredicate`, `BasicPredicate`) signal `isKnown()` the instant an intersection contradicts or proves the target predicate (e.g., `intersects` returns `true` on the very first interior intersection).
+- **Prepared mode (`MCIndexSegmentSetMutualIntersector`):** When `isPrepared == true`, `RelateNG` retains a spatial index over `geomA`'s monotone chains across repeated queries (`GEOSPreparedRelate_r`, `GEOSPreparedRelatePattern_r`, `GEOSPreparedTouches_r`, etc.).
+- **Unified edge cases:** Mixed `GeometryCollection` inputs with overlapping polygons follow union semantics (`RelateGeometry`), and zero-length `LineString`s (e.g., `LINESTRING (1 1, 1 1)`) are treated topologically as `Point`s.
+
+### Polygonal Coverages (`include/geos/coverage/`)
+
+Unlike general overlays that re-node arbitrary polygons from scratch, `geos::coverage` builds a lightweight topological edge graph (`CoverageRingEdges`, `CoverageEdge`) directly from shared boundary vertices:
+
+- `CoverageValidator` / `CoveragePolygonValidator`: Detects overlaps, gaps, and unaligned segments via indexed boundary sweeps.
+- `CoverageUnion`: Discards interior edges shared by two coverage polygons (incidence count 2) and stitches remaining exterior edges into valid rings.
+- `CoverageSimplifier` & `TPVWSimplifier`: Simplifies shared `CoverageEdge`s with Visvalingam--Whyatt effective-area priority queues while pinning node vertices (degree $\ge 3$ or boundary junctions) and checking local edge envelopes so neighboring polygons never overlap after simplification.
+- `CoverageCleaner`: Snaps near-coincident vertices (`snappingDistance`), resolves overlaps (`overlapMergeStrategy`), and fills narrow gaps (`gapMaximumWidth`).
+
+### Repairing Invalid Geometries: `MakeValid` vs. `GeometryFixer`
+
+In `capi/geos_ts_c.cpp` (`GEOSMakeValidWithParams_r`), the two repair methods dispatch to completely separate C++ engines:
+
+- `GEOS_MAKE_VALID_LINEWORK` (`geos::operation::valid::MakeValid`, `include/geos/operation/valid/MakeValid.h`): Ported from `librttopo` (`rtgeom_geos.c`) and relicensed from GPL to LGPL with copyright-holder permission. Treats all rings as planar linework, nodes them, polygonizes, and assigns parity.
+- `GEOS_MAKE_VALID_STRUCTURE` (`geos::geom::util::GeometryFixer`, `include/geos/geom/util/GeometryFixer.h`): Ported from JTS. Fixes each ring individually, subtracts holes from their declared shell (`OverlayNGRobust`), unions multi-polygons, and honors `isKeepCollapsed`.
+
+### Spatial Indexing: `TemplateSTRtree` and `HilbertEncoder`
+
+All modern internal spatial indexing in GEOS -- `MCIndexNoder`, `RelateNG` (`EdgeSetIntersector`), `IndexedFacetDistance`, `IndexedPointInAreaLocator`, `DBSCANClusterFinder`, and `GEOSSTRtree_create_r` -- uses **`geos::index::strtree::TemplateSTRtree`** (`include/geos/index/strtree/TemplateSTRtree.h`). Unlike legacy `STRtree` (which stored virtual `void*` `Boundable` heap objects), `TemplateSTRtree<ItemType, BoundsTraits>` stores nodes flat in a contiguous `std::vector<Node>` (`TemplateSTRNode`), eliminating pointer chasing and per-node heap allocations. Meanwhile, `geos::shape::fractal::HilbertEncoder` (`include/geos/shape/fractal/HilbertEncoder.h`) encodes envelopes onto 1D Hilbert space-filling curves for cache-friendly spatial sorting (note that JTS's `HPRtree` is referenced only as a design comment in `EdgeSetIntersector.h:58`; GEOS currently standardizes on `TemplateSTRtree` + `HilbertEncoder`).
+
+## Building, Testing & Sanitizers for Contributors [Intermediate]
+
+Upstream `CMakeLists.txt` (which now requires **CMake 3.22.1+** and **C++17** per `GH-1641` and `GH-1144` -- note that `INSTALL.md` still mentions C++14 as minor doc drift) ships first-class `Ninja`, `ASAN`, `UBSAN`, and strict developer warning flags (`GEOS_BUILD_DEVELOPER=ON`, which turns on `-Werror -pedantic -Wall -Wextra -Wconversion -Wsign-conversion -Wshadow` on GCC/Clang):
+
+```bash
+# 1. Fast developer build with Ninja + AddressSanitizer
+cmake -S /path/to/geos -B _build_asan -G Ninja \
+  -DCMAKE_BUILD_TYPE=ASAN \
+  -DGEOS_BUILD_DEVELOPER=ON
+cmake --build _build_asan
+
+# 2. UndefinedBehaviorSanitizer build (catches signed overflow, null deref, misalignment)
+cmake -S /path/to/geos -B _build_ubsan -G Ninja \
+  -DCMAKE_BUILD_TYPE=UBSAN
+cmake --build _build_ubsan
+
+# 3. Run CTest in parallel, or filter specific suites
+ctest --test-dir _build_asan --output-on-failure -j8
+ctest --test-dir _build_asan -R unit-capi --output-on-failure
+ctest --test-dir _build_asan -R xml-robust --output-on-failure
+```
+
+GEOS divides verification across two complementary test harnesses (`tests/README.md`):
+
+- **TUT Unit Tests (`tests/unit/**/*Test.cpp` -> `bin/test_geos_unit`):** Built on C++ Template Unit Tests (TUT). Any file matching `*Test.cpp` is auto-registered as `unit-<subdir>-<Name>` in `tests/unit/CMakeLists.txt`. You can run a single class or single numbered test directly:
+
+  ```bash
+  ./_build_asan/bin/test_geos_unit capi::GEOSMakeValid
+  ./_build_asan/bin/test_geos_unit geos::operation::relateng::RelateNG 1
+  ```
+
+- **XMLTester (`tests/xmltester/tests/{general,issue,misc,robust,validate}/*.xml` -> `bin/test_xmltester`):** Declarative XML test cases (parsed by bundled `tinyxml2`) carrying WKT inputs (`<a>`, `<b>`) and expected operation results or DE-9IM matrices. Because XMLTester files use the exact same schema as JTS's `TestRunner`, JTS regression tests can be copied into `tests/xmltester/tests/` verbatim:
+
+  ```bash
+  ./_build_asan/bin/test_xmltester -v --test-valid-output \
+    /path/to/geos/tests/xmltester/tests/general/TestBoundary.xml
+  ```
+
+## Porting from JTS and C++17 Coding Conventions [Advanced]
+
+`DEVELOPER-NOTES.md` establishes strict conventions so JTS and GEOS remain mutually maintainable across decades:
+
+1. **Preserve JTS identifiers verbatim:** Never rename classes, methods, or variables when porting from `locationtech/jts`. If a member variable is shadowed by a constructor or parameter name, prefix the member with `m_` (e.g., `m_isPrepared`, `m_shellIndex`).
+2. **Annotate provenance:** Record `Last Port: <jts/path/File.java> <commit/rev>` in the file header comment.
+3. **Prefer stack allocation and `std::unique_ptr<>`:** Where Java allocates `new MyObj(...)` on the garbage-collected heap for a local helper, instantiate `MyObj foo(...);` on the C++ stack. For owning heap members or factory outputs, use `std::unique_ptr<T>`; pass non-owning read-only inputs as `const Geometry&` (or `const T*` only when `nullptr` is meaningful).
+4. **Arena allocation with `std::deque<>`:** When porting graph structures with thousands of tiny nodes/edges (for example, `geos::edgegraph::EdgeGraph::createEdge()` in `include/geos/edgegraph/EdgeGraph.h`), store objects inside a `std::deque<HalfEdge>` rather than scattering `new HalfEdge` calls across the heap. `std::deque` keeps pointers/references stable on `emplace_back`, slashes allocator overhead, and frees all edges automatically on destruction.
+5. **Header hygiene & formatting:** Use `#pragma once`, prefer forward declarations (`namespace geos::geom { class Geometry; }`) over heavy `#include` chains in `.h` files, use `using` aliases inside headers, and format code via `tools/astyle.sh` before submitting a PR.
+
+## Case Studies in Real Open GEOS Bugs [Expert]
+
+Inspecting verified open bugs in `BUGS.md` (@sec-app-bugs) shows exactly how C++ lifecycle, dimension analysis, and recursion invariants break in practice:
+
+- **`BUG-005` -- `ConstrainedDelaunayTriangulator` segfault on empty hole ring ([GEOS#1671](https://github.com/libgeos/geos/issues/1671)):**
+  In `src/triangulate/polygon/ConstrainedDelaunayTriangulator.cpp` (lines 92--100), `triangulatePolygon(const Polygon* poly, TriList<Tri>& triList)` passes `poly` directly to `PolygonHoleJoiner::join(poly)`. If `poly` contains an empty interior ring (`LINEARRING EMPTY`), `PolygonHoleJoiner` dereferences empty ring coordinates and crashes with a segmentation fault. A clean fix guards/skips `ring->isEmpty()` inside `PolygonHoleJoiner::join` and adds a TUT regression test in `tests/unit/triangulate/polygon/ConstrainedDelaunayTriangulatorTest.cpp`.
+- **`BUG-006` -- `RelateNG` empty member corrupts `GeometryCollection` dimension ([GEOS#1594](https://github.com/libgeos/geos/issues/1594)):**
+  In `src/operation/relateng/RelateGeometry.cpp` (lines 61--115), `RelateGeometry` initializes `geomDim(input->getDimension())` before calling `analyzeDimensions()`. For a `GeometryCollection` containing both a `POINT` (dim 0) and `POLYGON EMPTY` (dim 2), `input->getDimension()` returns `Dimension::A` (2). Inside `analyzeDimensions()`, the loop correctly skips `if (elem->isEmpty()) continue;`, *but only updates `geomDim` upward* (`if (geomDim < Dimension::P) geomDim = Dimension::P;`), leaving `geomDim == 2` even though `hasAreas == false`! Initializing `geomDim` from `Dimension::False` when scanning collections fixes the dimension mismatch cleanly.
+- **`BUG-007` -- `TopologyPreservingSimplify` stack/loop blowup on equidistant chord ring ([GEOS#1515](https://github.com/libgeos/geos/issues/1515)):**
+  In `src/simplify/TaggedLineStringSimplifier.cpp` (`simplifySection` and `findFurthestPoint`), closed rings whose chord `(pts[i], pts[j])` degenerates (`pts[0] == pts[n-1]`) or whose interior vertices tie at equal distance can push `(i, furthestPtIndex)` and `(furthestPtIndex, j)` onto the work stack without shrinking `j - i` when `furthestPtIndex == i` or `j` -- causing unbounded stack growth/overflow on adversarial geometries. Ensuring `furthestPtIndex` strictly splits $(i, j)$ (or falling back to midpoint split / segment emission when degenerate) eliminates the infinite split.
+- **`BUG-014` -- M-coordinate fate & `GEOSCoordSeq_isCCW` documentation gaps ([GEOS#1387](https://github.com/libgeos/geos/issues/1387), [GEOS#1425](https://github.com/libgeos/geos/issues/1425)):**
+  `capi/geos_c.h.in` still lacks explicit per-function contracts specifying which operations preserve, interpolate, or drop `Z` and `M` ordinates, as well as edge-case behavior of `GEOSCoordSeq_isCCW` on collinear/zero-area sequences.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Convert crashing or misbehaving Shapely/PostGIS geometries into minimal XMLTester `.xml` or `geosop` WKT reproducers when filing GitHub issues.
+- Test release candidates (`3.x.0rc1`) against production spatial joins with `GEOS_USE_ONLY_R_API` enabled and report performance or behavior deltas.
+- Audit `capi/geos_c.h.in` Doxygen comments for missing $Z/M$ ordinate semantics (`BUG-014`) and submit documentation PRs.
+- Update `INSTALL.md` documentation where legacy C++14 notes lag behind the C++17 `CMakeLists.txt` baseline.
+
+### Contribution Topics for Developers
+
+- Triage and fix open crash/correctness issues such as `BUG-005` (`GEOS#1671`), `BUG-006` (`GEOS#1594`), and `BUG-007` (`GEOS#1515`), pairing each PR with ASan-clean TUT and XMLTester cases.
+- Port pending JTS enhancements and bug fixes while maintaining strict `DEVELOPER-NOTES.md` symbol parity and `Last Port:` headers.
+- Expand `M`-ordinate propagation and native `CircularString` / `CompoundCurve` handling across remaining GEOS operators (`DistanceOp`, `BufferOp`, `Clipper`).
+- Add targeted unit tests in `tests/unit/` for `CoverageCleaner`, `OverlayNG` precision edges, and `RelateNG` heterogeneous `GeometryCollection` cases.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GEOS Developer Notes (`DEVELOPER-NOTES.md`)](https://github.com/libgeos/geos/blob/main/DEVELOPER-NOTES.md)
+- [GEOS Thread-Safe C API (`geos_c.h.in` & RFC 3)](https://libgeos.org/development/rfcs/rfc03/)
+- [GEOS Testing Guide (`tests/README.md`)](https://github.com/libgeos/geos/blob/main/tests/README.md)
+- [LocationTech JTS Topology Suite](https://github.com/locationtech/jts)
+
+### Wikipedia
+- [JTS Topology Suite](https://en.wikipedia.org/wiki/JTS_Topology_Suite)
+- [Computational geometry](https://en.wikipedia.org/wiki/Computational_geometry)
+- [R-tree](https://en.wikipedia.org/wiki/R-tree)
+- [Planar graph](https://en.wikipedia.org/wiki/Planar_graph)
+- [DE-9IM](https://en.wikipedia.org/wiki/DE-9IM)
+
+### YouTube Videos
+- [Spatial, high dimensional, temporal data indexing and querying](https://www.youtube.com/watch?v=MFvLeoA4KDs)
+- [FOSS4G 2022 | Postgis Topology to secure data integrity, simple API and clean up messy simple features](https://www.youtube.com/watch?v=SbSs09ZPsLA)
+- [2023 | More correct maps/data with Postgis Topology rather then Simple Feature - Lars Opsahl](https://www.youtube.com/watch?v=4mMss3FuG2A)
+- [PostGIS Topology: Strengths And Weaknesses](https://www.youtube.com/watch?v=ITPwFyk94Gk)

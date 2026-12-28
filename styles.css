@@ -1,0 +1,56 @@
+/* Clean typography & readable dense tables for GDAL driver evaluations */
+body {
+  line-height: 1.55;
+}
+
+table {
+  font-size: 0.88rem;
+}
+
+table th {
+  white-space: nowrap;
+}
+
+.driver-card {
+  border-left: 4px solid #2b83ba;
+  background-color: #f8fafc;
+  padding: 0.75rem 1rem;
+  margin: 0.9rem 0;
+  border-radius: 0 6px 6px 0;
+}
+
+.driver-card.tier-s { border-left-color: #1b7837; }
+.driver-card.tier-a { border-left-color: #2b83ba; }
+.driver-card.tier-b { border-left-color: #66c2a5; }
+.driver-card.tier-c { border-left-color: #fdae61; }
+.driver-card.tier-d { border-left-color: #d7191c; }
+
+.driver-card.no-src {
+  background-color: #fff8f5;
+}
+
+pre code {
+  font-size: 0.83rem;
+}
+
+figure img {
+  max-width: 100%;
+  height: auto;
+}
+
+.chapter-meta {
+  border-left: 4px solid #0f766e;
+  background-color: #f0fdfa;
+  padding: 0.55rem 0.9rem;
+  margin: 0.6rem 0 1.2rem 0;
+  border-radius: 0 6px 6px 0;
+  font-size: 0.92rem;
+}
+
+.contrib-box {
+  border-left: 4px solid #4f46e5;
+  background-color: #f8fafc;
+  padding: 0.6rem 1rem;
+  margin: 1rem 0;
+  border-radius: 0 6px 6px 0;
+}

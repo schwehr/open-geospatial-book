@@ -1,0 +1,163 @@
+# Rankings & Dual-Mode (Raster + Vector) Comparison {#sec-rankings}
+
+::: {.chapter-meta}
+**Level:** Beginner to Advanced | **Perspectives:** User / Maintainer | **Scope:** Composite rankings across 160 raster, 86 vector, and 15 dual-mode drivers
+:::
+
+This chapter brings together all three rankings requested for GDAL 3.13: **raster drivers** (n=160), **vector drivers** (n=86), and **dual-mode drivers** capable of handling both raster and vector data in a single format or driver family.
+
+![Score Distribution & Tier Cutoffs](../../figures/fig10_score_distribution.png){fig-alt='Histogram showing score distributions and S/A/B/C/D tier cutoffs for raster and vector drivers.'}
+
+## Top 25 Raster Drivers
+
+![Top 25 GDAL Raster Drivers](../../figures/fig01_raster_top25.png){fig-alt='Horizontal bar chart of top 25 GDAL raster drivers by composite score.'}
+
+| Rank | Driver | Score | Tier | Cloud | Scientific | Archival | Web/Viz | Edge |
+|---:|---|---:|:---:|---:|---:|---:|---:|---:|
+| 1 | `COG` | **87.46** | S | 87.6 | 90.2 | 86.0 | 88.4 | 84.5 |
+| 2 | `GTiff` | **85.31** | S | 85.0 | 88.3 | 84.7 | 85.6 | 82.7 |
+| 3 | `Zarr` | **84.02** | S | 87.0 | 83.4 | 81.2 | 87.1 | 84.7 |
+| 4 | `GPKG` | **77.88** | A | 75.3 | 74.6 | 79.6 | 77.9 | 79.1 |
+| 5 | `netCDF` | **76.71** | A | 74.7 | 76.8 | 78.0 | 75.8 | 74.3 |
+| 6 | `VRT` | **73.49** | A | 72.2 | 76.5 | 74.2 | 69.9 | 71.9 |
+| 7 | `TileDB` | **71.48** | A | 76.4 | 72.7 | 69.5 | 74.6 | 69.0 |
+| 8 | `JP2OpenJPEG` | **68.81** | B | 67.5 | 69.3 | 69.8 | 69.7 | 70.5 |
+| 9 | `MRF` | **67.33** | B | 71.8 | 68.2 | 64.1 | 69.9 | 70.9 |
+| 10 | `STACIT` | **66.90** | B | 66.6 | 68.4 | 69.2 | 67.3 | 68.6 |
+| 11 | `HDF5` | **66.39** | B | 65.3 | 67.7 | 67.2 | 66.2 | 67.7 |
+| 12 | `STACTA` | **65.90** | B | 66.0 | 67.8 | 68.8 | 66.7 | 67.8 |
+| 13 | `GTI` | **65.63** | B | 65.7 | 66.6 | 66.0 | 64.7 | 68.1 |
+| 14 | `OpenFileGDB` | **64.83** | B | 66.2 | 64.1 | 67.2 | 66.6 | 68.8 |
+| 15 | `NITF` | **64.31** | B | 60.8 | 64.7 | 64.4 | 61.5 | 67.1 |
+| 16 | `MEM` | **64.04** | B | 56.7 | 66.7 | 69.0 | 56.4 | 68.1 |
+| 17 | `PDS4` | **63.41** | B | 57.2 | 63.2 | 68.7 | 59.3 | 64.3 |
+| 18 | `LIBERTIFF` | **63.19** | B | 61.4 | 62.3 | 62.7 | 61.5 | 69.0 |
+| 19 | `SQLite` | **63.12** | B | 65.1 | 63.0 | 63.2 | 65.1 | 64.4 |
+| 20 | `OGCAPI` | **62.76** | B | 64.2 | 60.8 | 63.9 | 67.5 | 66.8 |
+| 21 | `PostGISRaster` | **62.54** | B | 62.1 | 62.3 | 65.4 | 63.1 | 66.7 |
+| 22 | `GDALG` | **62.06** | B | 58.2 | 64.9 | 67.3 | 57.3 | 65.5 |
+| 23 | `ISIS3` | **62.04** | B | 56.1 | 61.2 | 67.7 | 59.0 | 66.3 |
+| 24 | `JP2Grok` | **62.03** | B | 64.1 | 64.3 | 59.3 | 63.5 | 61.1 |
+| 25 | `BAG` | **61.91** | B | 58.7 | 60.8 | 64.1 | 61.1 | 61.9 |
+
+## Top 25 Vector Drivers
+
+![Top 25 GDAL Vector Drivers](../../figures/fig02_vector_top25.png){fig-alt='Horizontal bar chart of top 25 GDAL vector drivers by composite score.'}
+
+| Rank | Driver | Score | Tier | Cloud/Analytics | Desktop Edit | Web/API | Archival | Enterprise DB |
+|---:|---|---:|:---:|---:|---:|---:|---:|---:|
+| 1 | `GPKG` | **86.64** | S | 83.8 | 88.4 | 84.6 | 88.5 | 86.8 |
+| 2 | `PostgreSQL` | **79.25** | A | 75.3 | 82.4 | 77.7 | 82.5 | 80.2 |
+| 3 | `Parquet` | **78.51** | A | 80.8 | 78.5 | 81.6 | 75.8 | 79.0 |
+| 4 | `SQLite` | **75.38** | A | 74.1 | 76.0 | 73.9 | 75.2 | 76.2 |
+| 5 | `OpenFileGDB` | **72.46** | A | 69.4 | 74.8 | 67.9 | 73.2 | 73.2 |
+| 6 | `Arrow` | **71.31** | A | 70.8 | 71.7 | 72.3 | 69.4 | 70.5 |
+| 7 | `FlatGeobuf` | **68.03** | B | 67.2 | 68.8 | 69.7 | 70.1 | 68.4 |
+| 8 | `TileDB` | **64.17** | B | 67.2 | 63.4 | 66.0 | 63.8 | 65.5 |
+| 9 | `PMTiles` | **61.95** | B | 63.0 | 60.3 | 66.3 | 63.1 | 58.3 |
+| 10 | `MEM` | **61.26** | B | 55.4 | 63.5 | 55.8 | 65.5 | 60.9 |
+| 11 | `OAPIF` | **61.06** | B | 59.3 | 62.6 | 64.1 | 63.1 | 60.6 |
+| 12 | `netCDF` | **60.92** | B | 58.1 | 61.9 | 59.9 | 64.1 | 59.0 |
+| 13 | `VRT` | **60.56** | B | 56.0 | 62.7 | 56.0 | 63.2 | 59.9 |
+| 14 | `GeoJSONSeq` | **60.55** | B | 53.7 | 60.3 | 59.5 | 64.3 | 54.1 |
+| 15 | `GeoJSON` | **59.75** | B | 52.0 | 61.1 | 59.2 | 63.6 | 53.6 |
+| 16 | `Memory` | **59.54** | B | 54.3 | 61.5 | 54.8 | 62.9 | 59.6 |
+| 17 | `ADBC BigQuery` | **59.44** | B | 62.5 | 59.3 | 61.6 | 57.0 | 61.0 |
+| 18 | `PGDump` | **59.24** | B | 51.3 | 62.4 | 53.2 | 64.3 | 57.0 |
+| 19 | `ADBC` | **59.23** | B | 62.1 | 58.9 | 62.2 | 57.5 | 60.3 |
+| 20 | `OSM` | **58.16** | B | 51.7 | 57.1 | 56.1 | 62.6 | 50.8 |
+| 21 | `CSV` | **57.60** | C | 51.8 | 56.5 | 57.8 | 62.0 | 50.3 |
+| 22 | `GML` | **57.08** | C | 47.6 | 61.0 | 51.5 | 60.5 | 54.5 |
+| 23 | `GDALG` | **56.84** | C | 53.2 | 58.2 | 53.5 | 62.5 | 56.3 |
+| 24 | `MVT` | **56.01** | C | 55.6 | 56.1 | 61.1 | 56.7 | 52.8 |
+| 25 | `JSONFG` | **55.97** | C | 49.2 | 58.6 | 53.6 | 60.1 | 53.2 |
+
+## Dual-Mode Drivers Ranking (Raster + Vector)
+
+Dual-mode drivers are ranked using a blend that rewards *both* high average quality and balance between tracks:
+
+$$S_{\text{dual}} = 0.6 \cdot \frac{S_R + S_V}{2} + 0.4 \cdot \frac{2 S_R S_V}{S_R + S_V}$$
+
+![Dual-Mode Drivers: Raster vs Vector Score Balance](../../figures/fig03_dual_mode_matrix.png){fig-alt='Scatter plot comparing raster vs vector scores for dual-mode GDAL drivers.'}
+
+| Rank | Driver / Pair | Dual Score | Tier | Raster Score (Rank) | Vector Score (Rank) | License | Role / Architecture |
+|---:|---|---:|:---:|---:|---:|---|---|
+| 1 | **GPKG** | **82.17** | S | 77.88 (#4) | 86.64 (#1) | `permissive` | True unified single-file container (SQLite) |
+| 2 | **SQLite** | **69.03** | B | 63.12 (#19) | 75.38 (#4) | `weak_copyleft` | SQLite/RasterLite2 raster + SpatiaLite vector |
+| 3 | **OpenFileGDB** | **68.56** | B | 64.83 (#14) | 72.46 (#5) | `permissive` | MIT clean-room Esri File Geodatabase (strong vector, read raster) |
+| 4 | **netCDF** | **68.45** | B | 76.71 (#5) | 60.92 (#12) | `permissive` | Unified scientific container (grids + discrete sampling geometry) |
+| 5 | **TileDB** | **67.75** | B | 71.48 (#7) | 64.17 (#8) | `permissive` | Unified dense+sparse cloud array engine |
+| 6 | **VRT** | **66.78** | B | 73.49 (#6) | 60.56 (#13) | `permissive` | Virtual XML wrapper (separate raster VRT & OGR VRT specs) |
+| 7 | **MEM** | **62.64** | B | 64.04 (#16) | 61.26 (#10) | `permissive` | Unified ephemeral in-RAM raster + vector + multidim |
+| 8 | **GDALG** | **59.40** | B | 62.06 (#22) | 56.84 (#23) | `permissive` | Streamed GDAL CLI algorithm pipeline descriptor |
+| 9 | **NGW** | **57.21** | C | 61.80 (#28) | 52.90 (#28) | `permissive` | NextGIS Web remote platform (raster + vector) |
+| 10 | **PDS** | **53.26** | C | 60.58 (#33) | 46.66 (#69) | `permissive` | NASA PDS3 legacy planetary format (separate OGR_PDS) |
+| 11 | **PDF** | **49.15** | C | 51.29 (#67) | 47.09 (#64) | `copyleft_gpl` | Unified printable document container (raster + vector layers) |
+| 12 | **CAD** | **47.78** | C | 49.54 (#73) | 46.07 (#73) | `permissive` | AutoCAD DWG/DXF open read-oriented integration |
+| 13 | **MiraMon** | **45.01** | C | 52.71 (#63) | 38.23 (#80) | `permissive` | MiraMon GIS raster+vector pair |
+| 14 | **GRASS** | **43.76** | D | 45.33 (#92) | 42.24 (#77) | `copyleft_gpl` | GRASS GIS database plugin (GPL-2.0+) |
+| 15 | **IDRISI** | **42.29** | D | 49.99 (#70) | 35.56 (#86) | `permissive` | Clark Labs IDRISI raster/vector pair |
+
+### Partial / Annotation-Only Dual-Mode Drivers
+
+Several GDAL drivers report both `DCAP_RASTER=YES` and `DCAP_VECTOR=YES` at runtime without functioning as general-purpose unified GIS containers:
+
+- **`MBTiles`:** Local GDAL 3.13.2 flags DCAP_RASTER=YES & DCAP_VECTOR=YES (raster tiles + MVT vector tiles in SQLite), though official docs list MBTiles primarily under raster drivers.
+- **`BAG`:** Local GDAL 3.13.2 flags DCAP_RASTER=YES & DCAP_VECTOR=YES (hydrographic bathymetry + tracking list/metadata vector layer).
+- **`PDS4`:** Local GDAL 3.13.2 flags DCAP_RASTER=YES & DCAP_VECTOR=YES (planetary arrays + tabular vectors).
+- **`VICAR`:** Local GDAL 3.13.2 flags DCAP_RASTER=YES & DCAP_VECTOR=YES.
+- **`FITS`:** Local GDAL 3.13.2 flags DCAP_RASTER=YES & DCAP_VECTOR=YES (images + binary tables).
+- **`PCIDSK`:** Local GDAL 3.13.2 flags DCAP_RASTER=YES & DCAP_VECTOR=YES (legacy PCI database).
+- **`JP2OpenJPEG / JP2KAK`:** Both flag DCAP_VECTOR=YES solely for embedded GMLJP2 annotation boxes, not general-purpose vector GIS storage.
+- **`OGCAPI / PLSCENES`:** Remote API wrappers exposing both imagery/coverage and feature/footprint endpoints.
+
+## Best-in-Class Specialist Picks (Beyond Single Composite Score)
+
+Notice an important methodological insight: our 10-category default weighting rewards *generalists* (`COG`, `GTiff`, `GPKG`). When your workload has a sharp requirement, a specialist often beats the generalist:
+
+| Specialized Workload | Best Choice | Why It Beats the Generalist |
+|---|---|---|
+| N-D labeled climate/ocean data cubes | **`Zarr`** (cloud) / **`netCDF`** (files) | Native `DCAP_MULTIDIM_RASTER`, CF conventions, arbitrary chunking & sharding |
+| Columnar cloud analytics on billions of vectors | **`Parquet` (GeoParquet)** | Per-column ZSTD, predicate/projection pushdown, covering bbox pruning |
+| Multi-user concurrent ACID vector editing | **`PostgreSQL` / PostGIS** | Full MVCC, roles, spatial SQL, GiST/BRIN indexes, replication |
+| Zero-server web vector streaming | **`FlatGeobuf`** (raw geom) / **`PMTiles`** (tiles) | Single-file HTTP range queries with Hilbert R-tree / tile directory |
+| Giant 100,000-tile raster mosaics | **`GTI`** / **`STACIT`** | Indexed vector catalog or STAC items instead of monolithic XML VRT |
+| Esri ArcGIS Pro interchange (open-source) | **`OpenFileGDB`** | Built-in MIT clean-room read/write, avoids closed `FileGDB` SDK |
+| Human-readable Unix/git streaming vectors | **`GeoJSONSeq`** | Line-delimited JSON works natively with `jq`, DuckDB, git diffs |
+
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Test multi-profile format picks (`COG` vs `Zarr`, `GPKG` vs `Parquet` vs `FlatGeobuf`) in your organization and share decision-tree feedback on where generalist rankings diverge from domain needs.
+- Report dual-mode `GPKG` or `netCDF` interoperability issues across QGIS, PostGIS, DuckDB, and R `terra`/`sf` with reproducible CLI steps.
+- Help triage and document partial dual-mode behaviors (`MBTiles`, `BAG`, `PDS4`, `JP2OpenJPEG` GMLJP2) so users know which capabilities are full GIS containers vs metadata annotations.
+
+### Contribution Topics for Developers
+
+- Improve `GPKG` raster tile pyramid performance, `ZSTD`/WebP tile support extensions, and `ogr2ogr` bulk-load defaults.
+- Advance `Zarr` v3 sharding/consolidated metadata and `Parquet` (GeoParquet 1.1+ / Parquet geospatial types) implementations in `OSGeo/gdal`.
+- Maintain `GDALG` (`.gdalg.json` streamed pipeline descriptors) and `GTI` / `STACIT` mosaic drivers as first-class cloud-native dual/catalog workflows.
+- Add cross-driver equivalence tests comparing rasterized/vectorized outputs and CRS/epoch preservation across Tier S & A drivers.
+
+
+## References and Learning Resources
+
+### Primary Sources
+- [Official GDAL Raster Drivers Index](https://gdal.org/en/stable/drivers/raster/index.html)
+- [Official GDAL Vector Drivers Index](https://gdal.org/en/stable/drivers/vector/index.html)
+- [OGC GeoPackage Encoding Standard](https://www.geopackage.org/)
+- [Cloud-Native Geospatial Guide](https://guide.cloudnativegeo.org/)
+
+### Wikipedia
+- [Geographic information system](https://en.wikipedia.org/wiki/Geographic_information_system)
+- [Spatial database](https://en.wikipedia.org/wiki/Spatial_database)
+- [Cloud computing](https://en.wikipedia.org/wiki/Cloud_computing)
+- [Harmonic mean](https://en.wikipedia.org/wiki/Harmonic_mean)
+
+### YouTube Videos
+- [FOSS4G - Cloud optimized formats for rasters and vectors explained](https://www.youtube.com/watch?v=hnWkbMBdhyg)
+- [GeoPackage Vs GeoJSON Vs GeoParquet](https://www.youtube.com/watch?v=IATpGXaoemY)
+- [Vector Tiles, WMS or PMTiles? Choosing How to Serve Your Map](https://www.youtube.com/watch?v=O1ECUsfCtjI)
+- [FOSS4GE 2025 | State of GDAL: what's new in 3.10 and 3.11?](https://www.youtube.com/watch?v=InAo7kGhfYo)

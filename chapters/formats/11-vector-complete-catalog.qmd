@@ -1,0 +1,1369 @@
+# Complete Vector Driver Catalog (All 86 Drivers) {#sec-vector-catalog}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Advanced | **Perspectives:** User / Contributor | **Scope:** All 86 official GDAL 3.13 vector drivers, capabilities, and dataset/layer/open option recommendations
+:::
+
+This chapter evaluates **every official GDAL 3.13 vector driver** (86 entries: 73 compiled into the local GDAL 3.13.2 "Iowa City" build plus 13 optional/external-SDK drivers from the official `gdal.org` index). Each card combines live `DCAP_*`/`DMD_*` capabilities, parsed dataset/layer/open option lists, dependency assessments, `gdal-autotest2` empirical coverage, and opinionated option recommendations.
+
+![Category Profile Heatmap — Top 20 Vector Drivers](../../figures/fig05_vector_heatmap.png){fig-alt='Heatmap of 10 category scores for the top 20 GDAL vector drivers.'}
+
+![Vector Rank Stability Across 6 Use-Case Profiles](../../figures/fig07_profile_bump_vector.png){fig-alt='Bump chart showing vector driver rank changes across 6 use-case profiles.'}
+
+```{=latex}
+\begin{landscape}
+\scriptsize
+```
+
+## Summary Rankings Table (All 86 Vector Drivers)
+
+| Rank | Driver | Score | Tier | Archetype | License | Local | Opts (D/L/O) | autotest2 LOC | Fuzzers |
+|---:|---|---:|:---:|---|---|:---:|:---:|---:|---:|
+| 1 | [`GPKG`](https://gdal.org/en/stable/drivers/vector/gpkg.html) | 86.64 | **S** | `gpkg_v` | `permissive` | Yes | 25/15/17 | 22,322 | 0 |
+| 2 | [`PostgreSQL`](https://gdal.org/en/stable/drivers/vector/pg.html) | 79.25 | **A** | `postgis` | `permissive` | Yes | 0/17/14 | 0 | 0 |
+| 3 | [`Parquet`](https://gdal.org/en/stable/drivers/vector/parquet.html) | 78.51 | **A** | `parquet` | `permissive` | No | 14/0/3 | 2,982 | 0 |
+| 4 | [`SQLite`](https://gdal.org/en/stable/drivers/vector/sqlite.html) | 75.38 | **A** | `sqlite` | `weak_copyleft` | Yes | 3/10/4 | 13,864 | 0 |
+| 5 | [`OpenFileGDB`](https://gdal.org/en/stable/drivers/vector/openfilegdb.html) | 72.46 | **A** | `openfilegdb` | `permissive` | Yes | 0/22/2 | 17,852 | 0 |
+| 6 | [`Arrow`](https://gdal.org/en/stable/drivers/vector/arrow.html) | 71.31 | **A** | `arrow` | `permissive` | No | 7/0/1 | 2,982 | 0 |
+| 7 | [`FlatGeobuf`](https://gdal.org/en/stable/drivers/vector/flatgeobuf.html) | 68.03 | **B** | `flatgeobuf` | `permissive` | Yes | 0/4/1 | 0 | 0 |
+| 8 | [`TileDB`](https://gdal.org/en/stable/drivers/vector/tiledb.html) | 64.17 | **B** | `tiledb_v` | `permissive` | No | 14/0/6 | 0 | 0 |
+| 9 | [`PMTiles`](https://gdal.org/en/stable/drivers/vector/pmtiles.html) | 61.95 | **B** | `pmtiles` | `permissive` | Yes | 12/4/4 | 0 | 0 |
+| 10 | [`MEM`](https://gdal.org/en/stable/drivers/vector/mem.html) | 61.26 | **B** | `mem_v` | `permissive` | Yes | 2/2/0 | 0 | 0 |
+| 11 | [`OAPIF`](https://gdal.org/en/stable/drivers/vector/oapif.html) | 61.06 | **B** | `oapif` | `permissive` | Yes | 0/0/9 | 0 | 0 |
+| 12 | [`netCDF`](https://gdal.org/en/stable/drivers/vector/netcdf.html) | 60.92 | **B** | `netcdf_v` | `permissive` | Yes | 15/11/6 | 0 | 0 |
+| 13 | [`VRT`](https://gdal.org/en/stable/drivers/vector/vrt.html) | 60.56 | **B** | `vrt_v` | `permissive` | Yes | 3/0/2 | 5,991 | 0 |
+| 14 | [`GeoJSONSeq`](https://gdal.org/en/stable/drivers/vector/geojsonseq.html) | 60.55 | **B** | `geojsonseq` | `permissive` | Yes | 0/6/0 | 12,932 | 1 |
+| 15 | [`GeoJSON`](https://gdal.org/en/stable/drivers/vector/geojson.html) | 59.75 | **B** | `geojson` | `permissive` | Yes | 0/16/8 | 12,932 | 1 |
+| 16 | [`Memory`](https://gdal.org/en/stable/drivers/vector/memory.html) | 59.54 | **B** | `mem_v` | `permissive` | Yes | 2/2/0 | 0 | 0 |
+| 17 | [`ADBC BigQuery`](https://gdal.org/en/stable/drivers/vector/adbc_bigquery.html) | 59.44 | **B** | `adbc` | `permissive` | No | 1/0/8 | 0 | 0 |
+| 18 | [`PGDump`](https://gdal.org/en/stable/drivers/vector/pgdump.html) | 59.24 | **B** | `pgdump` | `permissive` | Yes | 1/24/0 | 0 | 0 |
+| 19 | [`ADBC`](https://gdal.org/en/stable/drivers/vector/adbc.html) | 59.23 | **B** | `adbc` | `permissive` | Yes | 0/0/4 | 0 | 0 |
+| 20 | [`OSM`](https://gdal.org/en/stable/drivers/vector/osm.html) | 58.16 | **B** | `osm` | `permissive` | Yes | 0/0/6 | 4,766 | 0 |
+| 21 | [`CSV`](https://gdal.org/en/stable/drivers/vector/csv.html) | 57.60 | **C** | `csv` | `permissive` | Yes | 1/8/16 | 4,631 | 1 |
+| 22 | [`GML`](https://gdal.org/en/stable/drivers/vector/gml.html) | 57.08 | **C** | `gml` | `permissive` | Yes | 15/0/19 | 12,571 | 1 |
+| 23 | [`GDALG`](https://gdal.org/en/stable/drivers/vector/gdalg.html) | 56.84 | **C** | `vrt_v` | `permissive` | Yes | 0/0/0 | 0 | 0 |
+| 24 | [`MVT`](https://gdal.org/en/stable/drivers/vector/mvt.html) | 56.01 | **C** | `mvt` | `weak_copyleft` | Yes | 19/4/9 | 0 | 0 |
+| 25 | [`JSONFG`](https://gdal.org/en/stable/drivers/vector/jsonfg.html) | 55.97 | **C** | `jsonfg` | `permissive` | Yes | 1/9/1 | 0 | 0 |
+| 26 | [`Elasticsearch`](https://gdal.org/en/stable/drivers/vector/elasticsearch.html) | 53.74 | **C** | `cloud_api` | `permissive` | Yes | 0/21/18 | 0 | 0 |
+| 27 | [`MSSQLSpatial`](https://gdal.org/en/stable/drivers/vector/mssqlspatial.html) | 53.52 | **C** | `db_other` | `weak_copyleft` | Yes | 0/14/0 | 0 | 0 |
+| 28 | [`NGW`](https://gdal.org/en/stable/drivers/vector/ngw.html) | 52.90 | **C** | `cloud_api` | `permissive` | Yes | 16/3/12 | 0 | 0 |
+| 29 | [`LIBKML`](https://gdal.org/en/stable/drivers/vector/libkml.html) | 52.71 | **C** | `kml` | `permissive` | Yes | 24/46/0 | 3,769 | 1 |
+| 30 | [`GMLAS`](https://gdal.org/en/stable/drivers/vector/gmlas.html) | 52.55 | **C** | `gml_xsd` | `permissive` | Yes | 12/0/11 | 16,080 | 1 |
+| 31 | [`MySQL`](https://gdal.org/en/stable/drivers/vector/mysql.html) | 52.55 | **C** | `db_other` | `copyleft_gpl` | Yes | 0/8/6 | 0 | 0 |
+| 32 | [`GPX`](https://gdal.org/en/stable/drivers/vector/gpx.html) | 52.53 | **C** | `gps_xml` | `permissive` | Yes | 20/2/3 | 3,353 | 1 |
+| 33 | [`KML`](https://gdal.org/en/stable/drivers/vector/kml.html) | 52.24 | **C** | `kml` | `permissive` | Yes | 5/0/0 | 3,573 | 1 |
+| 34 | [`S57`](https://gdal.org/en/stable/drivers/vector/s57.html) | 52.20 | **C** | `domain_std` | `permissive` | Yes | 23/0/9 | 0 | 0 |
+| 35 | [`VDV`](https://gdal.org/en/stable/drivers/vector/vdv.html) | 52.05 | **C** | `domain_std` | `permissive` | Yes | 1/14/0 | 0 | 0 |
+| 36 | [`GTFS`](https://gdal.org/en/stable/drivers/vector/gtfs.html) | 51.88 | **C** | `domain_std` | `permissive` | Yes | 0/0/0 | 0 | 0 |
+| 37 | [`CARTO`](https://gdal.org/en/stable/drivers/vector/carto.html) | 51.31 | **C** | `cloud_api` | `permissive` | Yes | 0/4/4 | 0 | 0 |
+| 38 | [`AmigoCloud`](https://gdal.org/en/stable/drivers/vector/amigocloud.html) | 50.98 | **C** | `cloud_api` | `permissive` | Yes | 0/1/2 | 0 | 0 |
+| 39 | [`MapML`](https://gdal.org/en/stable/drivers/vector/mapml.html) | 50.89 | **C** | `cloud_api` | `permissive` | Yes | 7/0/0 | 0 | 0 |
+| 40 | [`GeoRSS`](https://gdal.org/en/stable/drivers/vector/georss.html) | 50.77 | **C** | `gps_xml` | `permissive` | Yes | 11/0/0 | 600 | 1 |
+| 41 | [`Selafin`](https://gdal.org/en/stable/drivers/vector/selafin.html) | 50.52 | **C** | `domain_std` | `permissive` | Yes | 2/1/0 | 0 | 0 |
+| 42 | [`PGeo`](https://gdal.org/en/stable/drivers/vector/pgeo.html) | 50.16 | **C** | `db_other` | `weak_copyleft` | Yes | 0/0/1 | 0 | 0 |
+| 43 | [`DXF`](https://gdal.org/en/stable/drivers/vector/dxf.html) | 49.73 | **C** | `cad_open` | `permissive` | Yes | 5/0/8 | 0 | 0 |
+| 44 | [`ODBC`](https://gdal.org/en/stable/drivers/vector/odbc.html) | 49.36 | **C** | `db_other` | `weak_copyleft` | Yes | 0/0/1 | 0 | 0 |
+| 45 | [`PLScenes`](https://gdal.org/en/stable/drivers/vector/plscenes.html) | 49.20 | **C** | `cloud_api` | `permissive` | Yes | 0/0/10 | 0 | 0 |
+| 46 | [`WFS`](https://gdal.org/en/stable/drivers/vector/wfs.html) | 49.13 | **C** | `ogc_xml_api` | `permissive` | Yes | 0/0/6 | 0 | 0 |
+| 47 | [`INTERLIS 1`](https://gdal.org/en/stable/drivers/vector/ili.html) | 48.91 | **C** | `domain_std` | `permissive` | Yes | 0/0/1 | 0 | 0 |
+| 48 | [`LVBAG`](https://gdal.org/en/stable/drivers/vector/lvbag.html) | 48.88 | **C** | `gml_xsd` | `permissive` | Yes | 0/0/2 | 0 | 0 |
+| 49 | [`EEDA`](https://gdal.org/en/stable/drivers/vector/eeda.html) | 48.85 | **C** | `cloud_api` | `permissive` | Yes | 0/0/2 | 0 | 0 |
+| 50 | [`WAsP`](https://gdal.org/en/stable/drivers/vector/wasp.html) | 48.85 | **C** | `domain_std` | `permissive` | Yes | 0/0/0 | 0 | 0 |
+| 51 | [`EDIGEO`](https://gdal.org/en/stable/drivers/vector/edigeo.html) | 48.84 | **C** | `domain_std` | `permissive` | Yes | 0/0/0 | 0 | 0 |
+| 52 | [`MongoDBv3`](https://gdal.org/en/stable/drivers/vector/mongodbv3.html) **[NO-SRC]** | 48.67 | **C** | `db_other` | `restrictive_agpl` | No | 7/0/0 | 0 | 0 |
+| 53 | [`SXF`](https://gdal.org/en/stable/drivers/vector/sxf.html) | 48.51 | **C** | `domain_std` | `permissive` | Yes | 0/0/3 | 0 | 0 |
+| 54 | [`TIGER`](https://gdal.org/en/stable/drivers/vector/tiger.html) | 48.18 | **C** | `domain_std` | `permissive` | Yes | 0/0/0 | 0 | 0 |
+| 55 | [`UK .NTF`](https://gdal.org/en/stable/drivers/vector/ntf.html) | 48.18 | **C** | `domain_std` | `permissive` | Yes | 0/0/0 | 0 | 0 |
+| 56 | [`ESRI Shapefile`](https://gdal.org/en/stable/drivers/vector/shapefile.html) | 48.09 | **C** | `shapefile` | `permissive` | Yes | 0/8/6 | 16,276 | 1 |
+| 57 | [`HANA`](https://gdal.org/en/stable/drivers/vector/hana.html) **[NO-SRC]** | 47.97 | **C** | `db_other` | `proprietary_closed` | No | 11/0/20 | 0 | 0 |
+| 58 | [`OCI`](https://gdal.org/en/stable/drivers/vector/oci.html) **[NO-SRC]** | 47.97 | **C** | `db_other` | `proprietary_closed` | No | 19/0/4 | 0 | 0 |
+| 59 | [`AIVector`](https://gdal.org/en/stable/drivers/vector/aivector.html) | 47.45 | **C** | `cloud_api` | `permissive` | Yes | 0/0/0 | 0 | 0 |
+| 60 | [`XLSX`](https://gdal.org/en/stable/drivers/vector/xlsx.html) | 47.38 | **C** | `spreadsheet` | `permissive` | Yes | 0/0/2 | 0 | 0 |
+| 61 | [`XODR`](https://gdal.org/en/stable/drivers/vector/xodr.html) | 47.25 | **C** | `domain_std` | `weak_copyleft` | No | 0/0/2 | 0 | 0 |
+| 62 | [`VFK`](https://gdal.org/en/stable/drivers/vector/vfk.html) | 47.14 | **C** | `domain_std` | `permissive` | Yes | 0/0/2 | 0 | 0 |
+| 63 | [`ESRIJSON`](https://gdal.org/en/stable/drivers/vector/esrijson.html) | 47.10 | **C** | `esrijson` | `permissive` | Yes | 0/0/2 | 723 | 0 |
+| 64 | [`PDF`](https://gdal.org/en/stable/drivers/vector/pdf.html) | 47.09 | **C** | `pdf_v` | `copyleft_gpl` | Yes | 43/0/8 | 0 | 0 |
+| 65 | [`MapInfo File`](https://gdal.org/en/stable/drivers/vector/mitab.html) | 47.03 | **C** | `mapinfo` | `permissive` | Yes | 5/4/0 | 17,075 | 1 |
+| 66 | [`ODS`](https://gdal.org/en/stable/drivers/vector/ods.html) | 47.00 | **C** | `spreadsheet` | `permissive` | Yes | 0/0/2 | 0 | 0 |
+| 67 | [`DGN`](https://gdal.org/en/stable/drivers/vector/dgn.html) | 46.81 | **C** | `cad_open` | `permissive` | Yes | 12/0/1 | 0 | 0 |
+| 68 | [`CSW`](https://gdal.org/en/stable/drivers/vector/csw.html) | 46.76 | **C** | `ogc_xml_api` | `permissive` | Yes | 0/0/5 | 0 | 0 |
+| 69 | [`PDS`](https://gdal.org/en/stable/drivers/vector/pds.html) | 46.66 | **C** | `domain_std` | `permissive` | Yes | 0/0/0 | 0 | 0 |
+| 70 | [`NAS`](https://gdal.org/en/stable/drivers/vector/nas.html) | 46.55 | **C** | `gml_xsd` | `permissive` | Yes | 0/0/0 | 0 | 0 |
+| 71 | [`SOSI`](https://gdal.org/en/stable/drivers/vector/sosi.html) | 46.40 | **C** | `domain_std` | `permissive` | Yes | 0/0/1 | 0 | 0 |
+| 72 | [`GPSBabel`](https://gdal.org/en/stable/drivers/vector/gpsbabel.html) | 46.22 | **C** | `gps_xml` | `permissive` | Yes | 1/0/2 | 0 | 0 |
+| 73 | [`CAD`](https://gdal.org/en/stable/drivers/vector/cad.html) | 46.07 | **C** | `cad_open` | `permissive` | Yes | 0/0/2 | 0 | 0 |
+| 74 | [`TopoJSON`](https://gdal.org/en/stable/drivers/vector/topojson.html) | 45.70 | **C** | `topojson` | `permissive` | Yes | 0/0/0 | 163 | 0 |
+| 75 | [`IDB`](https://gdal.org/en/stable/drivers/vector/idb.html) **[NO-SRC]** | 44.26 | **D** | `db_other` | `proprietary_closed` | No | 0/0/0 | 0 | 0 |
+| 76 | [`FileGDB`](https://gdal.org/en/stable/drivers/vector/filegdb.html) **[NO-SRC]** | 43.37 | **D** | `filegdb` | `proprietary_closed` | No | 0/0/0 | 0 | 0 |
+| 77 | [`GRASS`](https://gdal.org/en/stable/drivers/vector/grass.html) | 42.24 | **D** | `grass_v` | `copyleft_gpl` | No | 0/0/0 | 0 | 0 |
+| 78 | [`AVCBIN`](https://gdal.org/en/stable/drivers/vector/avcbin.html) | 39.56 | **D** | `legacy_vec` | `permissive` | Yes | 0/0/0 | 2,591 | 0 |
+| 79 | [`AVCE00`](https://gdal.org/en/stable/drivers/vector/avce00.html) | 38.76 | **D** | `legacy_vec` | `permissive` | Yes | 0/0/0 | 2,591 | 0 |
+| 80 | [`MiraMonVector`](https://gdal.org/en/stable/drivers/vector/miramon.html) | 38.23 | **D** | `legacy_vec` | `permissive` | Yes | 0/3/3 | 0 | 0 |
+| 81 | [`JML`](https://gdal.org/en/stable/drivers/vector/jml.html) | 37.90 | **D** | `legacy_vec` | `permissive` | Yes | 0/2/0 | 0 | 0 |
+| 82 | [`GMT`](https://gdal.org/en/stable/drivers/vector/gmt.html) | 36.57 | **D** | `legacy_vec` | `permissive` | Yes | 0/0/0 | 0 | 0 |
+| 83 | [`DGNv8`](https://gdal.org/en/stable/drivers/vector/dgnv8.html) **[NO-SRC]** | 36.31 | **D** | `cad_prop` | `proprietary_closed` | No | 18/0/0 | 0 | 0 |
+| 84 | [`DWG`](https://gdal.org/en/stable/drivers/vector/dwg.html) **[NO-SRC]** | 35.98 | **D** | `cad_prop` | `proprietary_closed` | No | 0/0/0 | 0 | 0 |
+| 85 | [`XLS`](https://gdal.org/en/stable/drivers/vector/xls.html) | 35.86 | **D** | `spreadsheet` | `weak_copyleft` | Yes | 0/0/0 | 0 | 0 |
+| 86 | [`IDRISI`](https://gdal.org/en/stable/drivers/vector/idrisi.html) | 35.56 | **D** | `legacy_vec` | `permissive` | Yes | 0/0/0 | 0 | 0 |
+
+```{=latex}
+\end{landscape}
+```
+
+## Individual Driver Cards & Option Recommendations
+
+::: {.driver-card .tier-s}
+### #1 `GPKG` — GeoPackage (**86.64 / 100**, Tier **S**)
+
+- **Docs:** [GPKG on gdal.org](https://gdal.org/en/stable/drivers/vector/gpkg.html) | **Archetype:** `gpkg_v` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** Yes
+- **License & Deps:** `permissive` (Public Domain) — SQLite 3, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 8 files, 22,322 LOC, 295 tests, 3801 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `93` · SRS `80` · Store `63` · Cloud `83` · Interop `90` · GDAL `100` · Deps `90` · Tests `85` · Sec `90` · Arch `100`
+- **Settings (Dataset opts: `25`, Layer opts: `15`, Open opts: `17`):**
+  - **`SPATIAL_INDEX`:** YES (default; R-tree index essential for fast bbox queries).
+  - **`APPLICATION_ID`:** GP10 (default GeoPackage 1.x; compatible with QGIS/ArcGIS/GDAL).
+  - **`ADD_GPKG_OGR_CONTENTS`:** YES (enables O(1) fast feature count without full table scan!).
+  - **`FID`:** fid (default integer primary key).
+  - **`GEOMETRY_NAME`:** geom (clean default; avoid spaces/reserved SQL words).
+  - **`PRECISION`:** YES (default IEEE-754 float64; leave untouched).
+  - **`TRANSACTION_SIZE`:** Increase (e.g. -gt 65536 in ogr2ogr) for 10x+ faster bulk loads.
+  - **`WAL Note`:** SQLite WAL improves concurrent reads, but avoid placing live writable .gpkg files on NFS/SMB network shares (locking corruption risk!).
+  - **`OGR_SQLITE_SYNCHRONOUS`:** OFF only during disposable bulk ingestion, never for live durable edits.
+- **Observed Creation Options (25):** `RASTER_TABLE`, `APPEND_SUBDATASET`, `RASTER_IDENTIFIER`, `RASTER_DESCRIPTION`, `BLOCKSIZE`, `BLOCKXSIZE`, `BLOCKYSIZE`, `TILE_FORMAT`, `QUALITY`, `ZLEVEL`, `DITHER`, `TILING_SCHEME`, `ZOOM_LEVEL`, `ZOOM_LEVEL_STRATEGY`, `RESAMPLING`, `PRECISION`, `UOM`, `FIELD_NAME`, `QUANTITY_DEFINITION`, `GRID_CELL_ENCODING`, `VERSION`, `DATETIME_FORMAT`, `ADD_GPKG_OGR_CONTENTS`, `CRS_WKT_EXTENSION`, `METADATA_TABLES`
+- **Observed Layer Creation Options (15):** `LAUNDER`, `GEOMETRY_NAME`, `GEOMETRY_NULLABLE`, `SRID`, `DISCARD_COORD_LSB`, `UNDO_DISCARD_COORD_LSB_ON_READING`, `FID`, `OVERWRITE`, `PRECISION`, `TRUNCATE_FIELDS`, `SPATIAL_INDEX`, `IDENTIFIER`, `DESCRIPTION`, `ASPATIAL_VARIANT`, `DATETIME_PRECISION`
+- **Observed Open Options (17):** `LIST_ALL_TABLES`, `TABLE`, `ZOOM_LEVEL`, `BAND_COUNT`, `MINX`, `MINY`, `MAXX`, `MAXY`, `USE_TILE_EXTENT`, `WHERE`, `TILE_FORMAT`, `QUALITY`, `ZLEVEL`, `DITHER`, `PRELUDE_STATEMENTS`, `NOLOCK`, `IMMUTABLE`
+:::
+
+::: {.driver-card .tier-a}
+### #2 `PostgreSQL` — PostgreSQL/PostGIS (**79.25 / 100**, Tier **A**)
+
+- **Docs:** [PostgreSQL on gdal.org](https://gdal.org/en/stable/drivers/vector/pg.html) | **Archetype:** `postgis` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (PostgreSQL (permissive) / GPL-2.0+ (PostGIS server)) — PostgreSQL libpq (+ PostGIS), PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `97` · SRS `90` · Store `60` · Cloud `66` · Interop `90` · GDAL `90` · Deps `87` · Tests `40` · Sec `90` · Arch `80`
+- **Settings (Dataset opts: `0`, Layer opts: `17`, Open opts: `14`):**
+  - **`GEOMETRY_NAME`:** geom (lowercase, consistent convention).
+  - **`FID`:** id or ogc_fid with BIGSERIAL/GENERATED ALWAYS AS IDENTITY.
+  - **`SPATIAL_INDEX`:** GIST (default; SP-GiST or BRIN for massive append-only point tables).
+  - **`COPY`:** PG_USE_COPY=YES (massive 5-20x speedup for bulk loads via COPY protocol!).
+  - **`OVERWRITE`:** Use explicit flags; never run blind overwrites in production.
+  - **`PRECISION`:** YES (float64).
+  - **`UNLOGGED`:** NO for durable data; YES only for temporary ETL staging tables.
+  - **`DIM`:** Match exact 2D/XYZM dimensionality.
+  - **`SCHEMA`:** Use dedicated app schema rather than public.
+- **Observed Layer Creation Options (17):** `GEOM_TYPE`, `OVERWRITE`, `LAUNDER`, `LAUNDER_ASCII`, `PRECISION`, `DIM`, `GEOMETRY_NAME`, `SCHEMA`, `SPATIAL_INDEX`, `TEMPORARY`, `UNLOGGED`, `NONE_AS_UNKNOWN`, `FID`, `FID64`, `EXTRACT_SCHEMA_FROM_LAYER_NAME`, `COLUMN_TYPES`, `DESCRIPTION`
+- **Observed Open Options (14):** `DBNAME`, `PORT`, `USER`, `PASSWORD`, `HOST`, `SERVICE`, `ACTIVE_SCHEMA`, `SCHEMAS`, `TABLES`, `LIST_ALL_TABLES`, `PRELUDE_STATEMENTS`, `CLOSING_STATEMENTS`, `SKIP_VIEWS`, `SPATIAL_FILTER_INTERSECTION`
+:::
+
+::: {.driver-card .tier-a}
+### #3 `Parquet` — (Geo)Parquet (**78.51 / 100**, Tier **A**)
+
+- **Docs:** [Parquet on gdal.org](https://gdal.org/en/stable/drivers/vector/parquet.html) | **Archetype:** `parquet` | **Built locally:** Optional / external SDK | **Dual-mode:** No
+- **License & Deps:** `permissive` (Apache-2.0) — Apache Arrow & Parquet C++, Zstandard (libzstd), PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 7 files, 2,982 LOC, 23 tests, 662 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `73` · SRS `73` · Store `90` · Cloud `83` · Interop `87` · GDAL `83` · Deps `60` · Tests `80` · Sec `80` · Arch `70`
+- **Settings (Dataset opts: `14`, Layer opts: `0`, Open opts: `3`):**
+  - **`COMPRESSION`:** ZSTD (best size/speed Pareto frontier) or SNAPPY (maximum legacy Spark/Hadoop compat).
+  - **`COMPRESSION_LEVEL`:** 3-9 for ZSTD (3 is fast default, 9 smaller for publish-once archives).
+  - **`GEOMETRY_ENCODING`:** WKB (broadest GeoParquet 1.0/1.1 compat across DuckDB, geopandas, QGIS, Sedona); geoarrow.point/linestring/polygon for vectorized native GeoArrow pipelines.
+  - **`WRITE_COVERING_BBOX`:** YES (adds bbox struct column per GeoParquet 1.1 for dramatic HTTP range/row-group pruning!).
+  - **`SORT_BY_BBOX`:** YES (or Hilbert-sort upstream in DuckDB/Sedona) — critical so row-group bboxes stay tight and spatial queries skip >95% of data!
+  - **`ROW_GROUP_SIZE`:** 65536 to 262144 rows (~16-128 MB compressed; too small hurts compression, too large hurts cloud pruning).
+  - **`FID`:** Include stable ID column only if needed; avoid useless autoincrement bloat.
+  - **`USE_PARQUET_GEO_TYPES`:** Consider target reader support carefully before opting into experimental Parquet native geo logical types.
+  - **`Note`:** Write-once / immutable analytics format — do NOT use for interactive row-by-row editing (use GPKG or PostGIS).
+- **Observed Creation Options (14):** `COMPRESSION`, `COMPRESSION_LEVEL`, `GEOMETRY_ENCODING`, `ROW_GROUP_SIZE`, `GEOMETRY_NAME`, `FID`, `POLYGON_ORIENTATION`, `EDGES`, `CREATOR`, `WRITE_COVERING_BBOX`, `COVERING_BBOX_NAME`, `USE_PARQUET_GEO_TYPES`, `SORT_BY_BBOX`, `TIMESTAMP_WITH_OFFSET`
+- **Observed Open Options (3):** `GEOM_POSSIBLE_NAMES`, `CRS`, `LISTS_AS_STRING_JSON`
+:::
+
+::: {.driver-card .tier-a}
+### #4 `SQLite` — SQLite / Spatialite (**75.38 / 100**, Tier **A**)
+
+- **Docs:** [SQLite on gdal.org](https://gdal.org/en/stable/drivers/vector/sqlite.html) | **Archetype:** `sqlite` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `weak_copyleft` (MPL-1.1 / GPL-2.0+ / LGPL-2.1+) — SQLite 3, libspatialite, GEOS, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 16 files, 13,864 LOC, 160 tests, 2426 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `90` · SRS `63` · Store `63` · Cloud `74` · Interop `73` · GDAL `80` · Deps `73` · Tests `80` · Sec `90` · Arch `70`
+- **Settings (Dataset opts: `3`, Layer opts: `10`, Open opts: `4`):**
+  - **`SPATIALITE`:** YES only when you need SpatiaLite SQL functions (ST_Buffer etc.) and accept the extra libspatialite/GEOS/XML deps; otherwise prefer GPKG!
+  - **`SPATIAL_INDEX`:** YES.
+  - **`INIT_WITH_EPSG`:** NO for fast minimal DBs unless full EPSG table is needed.
+  - **`Note`:** For portable file interchange, prefer GPKG (OGC standard) over raw SpatiaLite.
+- **Observed Creation Options (3):** `SPATIALITE`, `METADATA`, `INIT_WITH_EPSG`
+- **Observed Layer Creation Options (10):** `FORMAT`, `GEOMETRY_NAME`, `LAUNDER`, `SPATIAL_INDEX`, `COMPRESS_GEOM`, `SRID`, `COMPRESS_COLUMNS`, `OVERWRITE`, `FID`, `STRICT`
+- **Observed Open Options (4):** `LIST_ALL_TABLES`, `LIST_VIRTUAL_OGR`, `PRELUDE_STATEMENTS`, `OGR_SCHEMA`
+:::
+
+::: {.driver-card .tier-a}
+### #5 `OpenFileGDB` — ESRI FileGeodatabase (using OpenFileGDB) (**72.46 / 100**, Tier **A**)
+
+- **Docs:** [OpenFileGDB on gdal.org](https://gdal.org/en/stable/drivers/vector/openfilegdb.html) | **Archetype:** `openfilegdb` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** Yes
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib), PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 15 files, 17,852 LOC, 133 tests, 3398 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `93` · SRS `67` · Store `50` · Cloud `69` · Interop `63` · GDAL `87` · Deps `90` · Tests `75` · Sec `60` · Arch `70`
+- **Settings (Dataset opts: `0`, Layer opts: `22`, Open opts: `2`):**
+  - **`TARGET_ARCGIS_VERSION`:** ARCGIS_PRO_3_2 or ALL (for broadest Esri compatibility).
+  - **`SPATIAL_INDEX`:** Automatic on create; verify .spx generation on huge loads.
+  - **`Note`:** Prefer MIT-licensed OpenFileGDB over the proprietary FileGDB SDK driver in virtually every workflow!
+- **Observed Layer Creation Options (22):** `TARGET_ARCGIS_VERSION`, `FEATURE_DATASET`, `LAYER_ALIAS`, `GEOMETRY_NAME`, `GEOMETRY_NULLABLE`, `FID`, `XYTOLERANCE`, `ZTOLERANCE`, `MTOLERANCE`, `XORIGIN`, `YORIGIN`, `ZORIGIN`, `MORIGIN`, `XYSCALE`, `ZSCALE`, `MSCALE`, `CREATE_MULTIPATCH`, `COLUMN_TYPES`, `DOCUMENTATION`, `CONFIGURATION_KEYWORD`, `TIME_IN_UTC`, `CREATE_SHAPE_AREA_AND_LENGTH_FIELDS`
+- **Observed Open Options (2):** `LIST_ALL_TABLES`, `NODATA_OR_MASK`
+:::
+
+::: {.driver-card .tier-a}
+### #6 `Arrow` — (Geo)Arrow IPC File Format / Stream (**71.31 / 100**, Tier **A**)
+
+- **Docs:** [Arrow on gdal.org](https://gdal.org/en/stable/drivers/vector/arrow.html) | **Archetype:** `arrow` | **Built locally:** Optional / external SDK | **Dual-mode:** No
+- **License & Deps:** `permissive` (Apache-2.0) — Apache Arrow & Parquet C++, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 7 files, 2,982 LOC, 23 tests, 662 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `70` · SRS `70` · Store `80` · Cloud `63` · Interop `80` · GDAL `77` · Deps `60` · Tests `80` · Sec `75` · Arch `55`
+- **Settings (Dataset opts: `7`, Layer opts: `0`, Open opts: `1`):**
+  - **`FORMAT`:** FILE (random-access IPC file/.feather) for disk reuse; STREAM for zero-copy pipe/RPC transfer.
+  - **`COMPRESSION`:** ZSTD or LZ4_FRAME (LZ4 is near-instant for IPC).
+  - **`GEOMETRY_ENCODING`:** GEOARROW or WKB depending on consumer (lonboard/geoarrow-rs love GEOARROW).
+  - **`Note`:** Best for ephemeral/in-process zero-copy handoff (e.g. pyogrio/DuckDB/Arrow); prefer GeoParquet for long-term storage/cloud archives.
+- **Observed Creation Options (7):** `COMPRESSION`, `FORMAT`, `GEOMETRY_ENCODING`, `BATCH_SIZE`, `GEOMETRY_NAME`, `FID`, `TIMESTAMP_WITH_OFFSET`
+- **Observed Open Options (1):** `LISTS_AS_STRING_JSON`
+:::
+
+::: {.driver-card .tier-b}
+### #7 `FlatGeobuf` — FlatGeobuf (**68.03 / 100**, Tier **B**)
+
+- **Docs:** [FlatGeobuf on gdal.org](https://gdal.org/en/stable/drivers/vector/flatgeobuf.html) | **Archetype:** `flatgeobuf` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (Apache-2.0 / MIT) — Built-in / Minimal Binary Encoders (FlatBuffers, PBF), PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `70` · SRS `63` · Store `53` · Cloud `69` · Interop `83` · GDAL `67` · Deps `90` · Tests `40` · Sec `75` · Arch `65`
+- **Settings (Dataset opts: `0`, Layer opts: `4`, Open opts: `1`):**
+  - **`SPATIAL_INDEX`:** YES (default! Hilbert-packed R-tree enables single-file cloud HTTP range queries without a server).
+  - **`VERIFY_BUFFERS`:** YES when reading untrusted files (safety over marginal speed).
+  - **`PROMOTE_TO_MULTI`:** Use explicitly if source mixes Polygon + MultiPolygon.
+  - **`Note`:** Write-once streaming format (no in-place row edits); ideal for fast single-layer cloud/web streaming and O(log n) bbox slices.
+- **Observed Layer Creation Options (4):** `SPATIAL_INDEX`, `TEMPORARY_DIR`, `TITLE`, `DESCRIPTION`
+- **Observed Open Options (1):** `VERIFY_BUFFERS`
+:::
+
+::: {.driver-card .tier-b}
+### #8 `TileDB` — TileDB vector (**64.17 / 100**, Tier **B**)
+
+- **Docs:** [TileDB on gdal.org](https://gdal.org/en/stable/drivers/vector/tiledb.html) | **Archetype:** `tiledb_v` | **Built locally:** Optional / external SDK | **Dual-mode:** Yes
+- **License & Deps:** `permissive` (MIT) — TileDB Embedded, Zstandard (libzstd), libcurl
+- **Lock-in risk:** Low (MIT core, commercial cloud) | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `63` · SRS `57` · Store `77` · Cloud `74` · Interop `57` · GDAL `67` · Deps `57` · Tests `35` · Sec `80` · Arch `75`
+- **Settings (Dataset opts: `14`, Layer opts: `0`, Open opts: `6`):**
+  - **`COMPRESSION`:** ZSTD.
+  - **`Note`:** Supports sparse vector arrays & cloud storage under MIT core, but heavier build & smaller GIS desktop ecosystem than GeoParquet/GPKG.
+- **Observed Creation Options (14):** `TILEDB_CONFIG`, `CREATE_GROUP`, `COMPRESSION`, `COMPRESSION_LEVEL`, `BATCH_SIZE`, `TILE_CAPACITY`, `TILE_EXTENT`, `TILE_Z_EXTENT`, `BOUNDS`, `ADD_Z_DIM`, `FID`, `GEOMETRY_NAME`, `TILEDB_TIMESTAMP`, `TILEDB_STRING_TYPE`
+- **Observed Open Options (6):** `TILEDB_CONFIG`, `TILEDB_TIMESTAMP`, `BATCH_SIZE`, `DIM_X`, `DIM_Y`, `DIM_Z`
+:::
+
+::: {.driver-card .tier-b}
+### #9 `PMTiles` — ProtoMap Tiles (**61.95 / 100**, Tier **B**)
+
+- **Docs:** [PMTiles on gdal.org](https://gdal.org/en/stable/drivers/vector/pmtiles.html) | **Archetype:** `pmtiles` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (Apache-2.0 / MIT) — Built-in / Minimal Binary Encoders (FlatBuffers, PBF), zlib / libdeflate, libcurl
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `37` · SRS `23` · Store `73` · Cloud `60` · Interop `80` · GDAL `73` · Deps `93` · Tests `35` · Sec `70` · Arch `75`
+- **Settings (Dataset opts: `12`, Layer opts: `4`, Open opts: `4`):**
+  - **`MINZOOM / MAXZOOM`:** Set explicitly (e.g. 0-14 for global, 4-16 for regional) to prevent huge file bloat.
+  - **`COMPRESSION`:** GZIP (universal browser support for MVT tiles).
+  - **`MAX_SIZE`:** 500000 bytes (default MVT tile cap) with SIMPLIFICATION enabled.
+  - **`NAME / DESCRIPTION / ATTRIBUTION`:** Always populate PMTiles JSON metadata.
+  - **`Note`:** Static serverless vector tile archive for Web Mercator display — lossy quantized coordinates! Never archive authoritative source vectors in PMTiles/MVT.
+- **Observed Creation Options (12):** `NAME`, `DESCRIPTION`, `TYPE`, `MINZOOM`, `MAXZOOM`, `CONF`, `SIMPLIFICATION`, `SIMPLIFICATION_MAX_ZOOM`, `EXTENT`, `BUFFER`, `MAX_SIZE`, `MAX_FEATURES`
+- **Observed Layer Creation Options (4):** `MINZOOM`, `MAXZOOM`, `NAME`, `DESCRIPTION`
+- **Observed Open Options (4):** `ZOOM_LEVEL`, `CLIP`, `ZOOM_LEVEL_AUTO`, `JSON_FIELD`
+:::
+
+::: {.driver-card .tier-b}
+### #10 `MEM` — In Memory raster, vector and multidimensional raster (**61.26 / 100**, Tier **B**)
+
+- **Docs:** [MEM on gdal.org](https://gdal.org/en/stable/drivers/vector/mem.html) | **Archetype:** `mem_v` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** Yes
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `83` · SRS `73` · Store `40` · Cloud `43` · Interop `57` · GDAL `63` · Deps `100` · Tests `35` · Sec `60` · Arch `55`
+- **Settings (Dataset opts: `2`, Layer opts: `2`, Open opts: `0`):**
+  - **`Note`:** Alias: Memory. Ephemeral in-RAM scratch layers; zero persistence.
+- **Observed Creation Options (2):** `INTERLEAVE`, `NBITS`
+- **Observed Layer Creation Options (2):** `ADVERTIZE_UTF8`, `FID`
+:::
+
+::: {.driver-card .tier-b}
+### #11 `OAPIF` — OGC API - Features (**61.06 / 100**, Tier **B**)
+
+- **Docs:** [OAPIF on gdal.org](https://gdal.org/en/stable/drivers/vector/oapif.html) | **Archetype:** `oapif` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (curl (MIT-like)) — libcurl, json-c, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `67` · SRS `50` · Store `43` · Cloud `54` · Interop `93` · GDAL `60` · Deps `90` · Tests `35` · Sec `60` · Arch `45`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `9`):**
+  - **`PAGE_SIZE`:** Tune to server max (e.g. 1000-10000) to reduce HTTP round-trips.
+  - **`INITIAL_REQUEST_PAGE_SIZE`:** Keep moderate to probe schema fast.
+  - **`Note`:** Preferred modern web feature API over legacy WFS!
+- **Observed Open Options (9):** `URL`, `PAGE_SIZE`, `INITIAL_REQUEST_PAGE_SIZE`, `USERPWD`, `IGNORE_SCHEMA`, `CRS`, `PREFERRED_CRS`, `SERVER_FEATURE_AXIS_ORDER`, `DATETIME`
+:::
+
+::: {.driver-card .tier-b}
+### #12 `netCDF` — Network Common Data Format (**60.92 / 100**, Tier **B**)
+
+- **Docs:** [netCDF on gdal.org](https://gdal.org/en/stable/drivers/vector/netcdf.html) | **Archetype:** `netcdf_v` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** Yes
+- **License & Deps:** `permissive` (BSD-3-Clause (Unidata)) — netCDF-C, HDF5 (libhdf5), zlib / libdeflate, PROJ
+- **Lock-in risk:** Low | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `63` · SRS `50` · Store `60` · Cloud `46` · Interop `67` · GDAL `73` · Deps `70` · Tests `35` · Sec `70` · Arch `80`
+- **Settings (Dataset opts: `15`, Layer opts: `11`, Open opts: `6`):**
+  - **`General`:** Exposes 15 dataset creation, 11 layer creation, and 6 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (15):** `FORMAT`, `COMPRESS`, `ZLEVEL`, `WRITE_BOTTOMUP`, `WRITE_GDAL_TAGS`, `WRITE_LONLAT`, `TYPE_LONLAT`, `PIXELTYPE`, `CHUNKING`, `MULTIPLE_LAYERS`, `GEOMETRY_ENCODING`, `CONFIG_FILE`, `WRITE_GDAL_VERSION`, `WRITE_GDAL_HISTORY`, `BAND_NAMES`
+- **Observed Layer Creation Options (11):** `RECORD_DIM_NAME`, `STRING_DEFAULT_WIDTH`, `WKT_DEFAULT_WIDTH`, `AUTOGROW_STRINGS`, `USE_STRING_IN_NC4`, `FEATURE_TYPE`, `BUFFER_SIZE`, `GROUPLESS_WRITE_BACK`, `PROFILE_DIM_NAME`, `PROFILE_DIM_INIT_SIZE`, `PROFILE_VARIABLES`
+- **Observed Open Options (6):** `LIST_ALL_ARRAYS`, `HONOUR_VALID_RANGE`, `IGNORE_XY_AXIS_NAME_CHECKS`, `VARIABLES_AS_BANDS`, `ASSUME_LONGLAT`, `PRESERVE_AXIS_UNIT_IN_CRS`
+:::
+
+::: {.driver-card .tier-b}
+### #13 `VRT` — Virtual Raster (**60.56 / 100**, Tier **B**)
+
+- **Docs:** [VRT on gdal.org](https://gdal.org/en/stable/drivers/vector/vrt.html) | **Archetype:** `vrt_v` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib), libxml2, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 4 files, 5,991 LOC, 91 tests, 949 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `77` · SRS `67` · Store `37` · Cloud `49` · Interop `60` · GDAL `63` · Deps `83` · Tests `70` · Sec `40` · Arch `60`
+- **Settings (Dataset opts: `3`, Layer opts: `0`, Open opts: `2`):**
+  - **`Security`:** Disable untrusted SQL/remote SrcDataSource execution; prefer relative paths.
+- **Observed Creation Options (3):** `SUBCLASS`, `BLOCKXSIZE`, `BLOCKYSIZE`
+- **Observed Open Options (2):** `ROOT_PATH`, `NUM_THREADS`
+:::
+
+::: {.driver-card .tier-b}
+### #14 `GeoJSONSeq` — GeoJSON Sequence (**60.55 / 100**, Tier **B**)
+
+- **Docs:** [GeoJSONSeq on gdal.org](https://gdal.org/en/stable/drivers/vector/geojsonseq.html) | **Archetype:** `geojsonseq` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — json-c, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 16 files, 12,932 LOC, 197 tests, 1771 asserts, 1 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `53` · SRS `23` · Store `47` · Cloud `29` · Interop `90` · GDAL `67` · Deps `87` · Tests `90` · Sec `65` · Arch `70`
+- **Settings (Dataset opts: `0`, Layer opts: `6`, Open opts: `0`):**
+  - **`RS`:** YES only for strict RFC 8142 consumers; NO (plain NDJSON, one feature per line) for jq, DuckDB, unix pipes, and git diffs.
+  - **`COORDINATE_PRECISION`:** 6-7 decimal places to cut file size and improve readability.
+  - **`Note`:** Best human-readable streaming format for Unix/ETL pipelines.
+- **Observed Layer Creation Options (6):** `RS`, `COORDINATE_PRECISION`, `SIGNIFICANT_FIGURES`, `ID_FIELD`, `ID_TYPE`, `WRITE_BBOX`
+:::
+
+::: {.driver-card .tier-b}
+### #15 `GeoJSON` — GeoJSON (**59.75 / 100**, Tier **B**)
+
+- **Docs:** [GeoJSON on gdal.org](https://gdal.org/en/stable/drivers/vector/geojson.html) | **Archetype:** `geojson` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — json-c, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 16 files, 12,932 LOC, 197 tests, 1771 asserts, 1 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `53` · SRS `27` · Store `37` · Cloud `26` · Interop `100` · GDAL `73` · Deps `87` · Tests `85` · Sec `55` · Arch `65`
+- **Settings (Dataset opts: `0`, Layer opts: `16`, Open opts: `8`):**
+  - **`RFC7946`:** YES for strict modern web API compatibility (forces WGS84 EPSG:4326 + right-hand rule winding + antimeridian split!); NO only when legacy non-4326 CRS is strictly required.
+  - **`COORDINATE_PRECISION`:** 6 (approx 0.1 m) for web maps; 7 (approx 1 cm) for high-precision; avoid 15-digit float noise bloat!
+  - **`SIGNIFICANT_FIGURES`:** Avoid overwriting COORDINATE_PRECISION unnecessarily.
+  - **`WRITE_BBOX`:** YES if consumers benefit from precomputed layer/feature bounds.
+  - **`Note`:** Keep under ~50-100 MB; switch to GeoJSONSeq for streaming, FlatGeobuf for web bbox slicing, or GeoParquet for analytics.
+- **Observed Layer Creation Options (16):** `WRITE_BBOX`, `COORDINATE_PRECISION`, `SIGNIFICANT_FIGURES`, `NATIVE_DATA`, `NATIVE_MEDIA_TYPE`, `RFC7946`, `WRAPDATELINE`, `WRITE_NAME`, `DESCRIPTION`, `ID_FIELD`, `ID_TYPE`, `ID_GENERATE`, `WRITE_NON_FINITE_VALUES`, `AUTODETECT_JSON_STRINGS`, `FOREIGN_MEMBERS_FEATURE`, `FOREIGN_MEMBERS_COLLECTION`
+- **Observed Open Options (8):** `FLATTEN_NESTED_ATTRIBUTES`, `NESTED_ATTRIBUTE_SEPARATOR`, `FEATURE_SERVER_PAGING`, `NATIVE_DATA`, `ARRAY_AS_STRING`, `DATE_AS_STRING`, `FOREIGN_MEMBERS`, `OGR_SCHEMA`
+:::
+
+::: {.driver-card .tier-b}
+### #16 `Memory` — In Memory raster, vector and multidimensional raster (**59.54 / 100**, Tier **B**)
+
+- **Docs:** [Memory on gdal.org](https://gdal.org/en/stable/drivers/vector/memory.html) | **Archetype:** `mem_v` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** Yes
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `83` · SRS `73` · Store `40` · Cloud `43` · Interop `57` · GDAL `57` · Deps `100` · Tests `35` · Sec `60` · Arch `40`
+- **Settings (Dataset opts: `2`, Layer opts: `2`, Open opts: `0`):**
+  - **`Note`:** Legacy alias for MEM; prefer 'MEM' in GDAL 3.13+.
+- **Observed Creation Options (2):** `INTERLEAVE`, `NBITS`
+- **Observed Layer Creation Options (2):** `ADVERTIZE_UTF8`, `FID`
+:::
+
+::: {.driver-card .tier-b}
+### #17 `ADBC BigQuery` — ADBC BigQuery -- Google BigQuery through Arrow Database Connectivity (**59.44 / 100**, Tier **B**)
+
+- **Docs:** [ADBC BigQuery on gdal.org](https://gdal.org/en/stable/drivers/vector/adbc_bigquery.html) | **Archetype:** `adbc` | **Built locally:** Optional / external SDK | **Dual-mode:** No
+- **License & Deps:** `permissive` (Apache-2.0) — ADBC Driver Manager, Apache Arrow & Parquet C++, libcurl
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `70` · SRS `50` · Store `77` · Cloud `66` · Interop `57` · GDAL `60` · Deps `60` · Tests `35` · Sec `65` · Arch `40`
+- **Settings (Dataset opts: `1`, Layer opts: `0`, Open opts: `8`):**
+  - **`Note`:** High-throughput columnar BigQuery read via Arrow/ADBC; watch cloud egress costs and push filters server-side.
+- **Observed Creation Options (1):** `FID`
+- **Observed Open Options (8):** `ADBC_DRIVER`, `SQL`, `BIGQUERY_PROJECT_ID`, `BIGQUERY_DATASET_ID`, `BIGQUERY_JSON_CREDENTIAL_STRING`, `BIGQUERY_JSON_CREDENTIAL_FILE`, `ADBC_OPTION_xxx`, `PRELUDE_STATEMENTS`
+:::
+
+::: {.driver-card .tier-b}
+### #18 `PGDump` — PostgreSQL SQL dump (**59.24 / 100**, Tier **B**)
+
+- **Docs:** [PGDump on gdal.org](https://gdal.org/en/stable/drivers/vector/pgdump.html) | **Archetype:** `pgdump` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib), PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `90` · SRS `63` · Store `47` · Cloud `23` · Interop `63` · GDAL `67` · Deps `90` · Tests `35` · Sec `55` · Arch `55`
+- **Settings (Dataset opts: `1`, Layer opts: `24`, Open opts: `0`):**
+  - **`General`:** Exposes 1 dataset creation, 24 layer creation, and 0 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (1):** `LINEFORMAT`
+- **Observed Layer Creation Options (24):** `GEOM_TYPE`, `LAUNDER`, `LAUNDER_ASCII`, `PRECISION`, `DIM`, `GEOMETRY_NAME`, `SCHEMA`, `CREATE_SCHEMA`, `SPATIAL_INDEX`, `GEOM_COLUMN_POSITION`, `TEMPORARY`, `UNLOGGED`, `WRITE_EWKT_GEOM`, `CREATE_TABLE`, `SKIP_CONFLICTS`, `DROP_TABLE`, `SRID`, `NONE_AS_UNKNOWN`, `FID`, `FID64`, `EXTRACT_SCHEMA_FROM_LAYER_NAME`, `COLUMN_TYPES`, `POSTGIS_VERSION`, `DESCRIPTION`
+:::
+
+::: {.driver-card .tier-b}
+### #19 `ADBC` — Arrow Database Connectivity (**59.23 / 100**, Tier **B**)
+
+- **Docs:** [ADBC on gdal.org](https://gdal.org/en/stable/drivers/vector/adbc.html) | **Archetype:** `adbc` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (Apache-2.0) — ADBC Driver Manager, Apache Arrow & Parquet C++
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `70` · SRS `50` · Store `77` · Cloud `63` · Interop `63` · GDAL `53` · Deps `60` · Tests `35` · Sec `65` · Arch `40`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `4`):**
+  - **`Note`:** Modern zero-copy Arrow Database Connectivity bridge; ideal for DuckDB, Flight SQL, and cloud data warehouses.
+- **Observed Open Options (4):** `ADBC_DRIVER`, `SQL`, `ADBC_OPTION_*`, `PRELUDE_STATEMENTS`
+:::
+
+::: {.driver-card .tier-b}
+### #20 `OSM` — OpenStreetMap XML and PBF (**58.16 / 100**, Tier **B**)
+
+- **Docs:** [OSM on gdal.org](https://gdal.org/en/stable/drivers/vector/osm.html) | **Archetype:** `osm` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — libexpat, SQLite 3
+- **Lock-in risk:** None | **gdal-autotest2:** 5 files, 4,766 LOC, 90 tests, 650 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `47` · SRS `30` · Store `60` · Cloud `23` · Interop `77` · GDAL `60` · Deps `97` · Tests `75` · Sec `55` · Arch `70`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `6`):**
+  - **`OSM_CONFIG_FILE`:** Use custom osmconf.ini to select exactly the tags you need (avoids dumping everything into 'other_tags').
+  - **`INTERLEAVED_READING`:** YES (required for large .osm.pbf files — prevents RAM exhaustion!).
+  - **`Note`:** Read-only PBF/XML ingest; convert immediately to GeoParquet, GPKG, or PostGIS for analysis.
+- **Observed Open Options (6):** `CONFIG_FILE`, `USE_CUSTOM_INDEXING`, `COMPRESS_NODES`, `MAX_TMPFILE_SIZE`, `INTERLEAVED_READING`, `TAGS_FORMAT`
+:::
+
+::: {.driver-card .tier-c}
+### #21 `CSV` — Comma Separated Value (.csv) (**57.60 / 100**, Tier **C**)
+
+- **Docs:** [CSV on gdal.org](https://gdal.org/en/stable/drivers/vector/csv.html) | **Archetype:** `csv` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 7 files, 4,631 LOC, 129 tests, 851 asserts, 1 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `47` · SRS `7` · Store `47` · Cloud `29` · Interop `90` · GDAL `60` · Deps `100` · Tests `80` · Sec `60` · Arch `70`
+- **Settings (Dataset opts: `1`, Layer opts: `8`, Open opts: `16`):**
+  - **`GEOMETRY`:** AS_WKT (best fidelity) or AS_XY (points only, simplest).
+  - **`CREATE_CSVT`:** YES if preserving numeric/date column types for QGIS/GDAL re-import.
+  - **`LINEFORMAT`:** LF (Unix) for portability.
+  - **`STRING_QUOTING`:** IF_NEEDED.
+  - **`Note`:** Great for small tabular exchange & git diffs; terrible for large/complex polygons (use GeoParquet or GPKG).
+- **Observed Creation Options (1):** `GEOMETRY`
+- **Observed Layer Creation Options (8):** `SEPARATOR`, `LINEFORMAT`, `GEOMETRY`, `CREATE_CSVT`, `HEADER`, `WRITE_BOM`, `GEOMETRY_NAME`, `STRING_QUOTING`
+- **Observed Open Options (16):** `SEPARATOR`, `MERGE_SEPARATOR`, `AUTODETECT_TYPE`, `KEEP_SOURCE_COLUMNS`, `AUTODETECT_WIDTH`, `AUTODETECT_SIZE_LIMIT`, `QUOTED_FIELDS_AS_STRING`, `X_POSSIBLE_NAMES`, `Y_POSSIBLE_NAMES`, `Z_POSSIBLE_NAMES`, `GEOM_POSSIBLE_NAMES`, `KEEP_GEOM_COLUMNS`, `HEADERS`, `EMPTY_STRING_AS_NULL`, `MAX_LINE_SIZE`, `OGR_SCHEMA`
+:::
+
+::: {.driver-card .tier-c}
+### #22 `GML` — Geography Markup Language (GML) (**57.08 / 100**, Tier **C**)
+
+- **Docs:** [GML on gdal.org](https://gdal.org/en/stable/drivers/vector/gml.html) | **Archetype:** `gml` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — libexpat, libxml2, Apache Xerces-C++, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 14 files, 12,571 LOC, 302 tests, 1422 asserts, 1 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `80` · SRS `67` · Store `27` · Cloud `20` · Interop `77` · GDAL `67` · Deps `70` · Tests `80` · Sec `40` · Arch `45`
+- **Settings (Dataset opts: `15`, Layer opts: `0`, Open opts: `19`):**
+  - **`FORMAT`:** GML3.2 for INSPIRE/modern OGC; GML2 only for legacy clients.
+  - **`XSISCHEMAURI`:** Point to local/trusted schema; avoid untrusted remote XSD fetches (security/latency!).
+  - **`Security`:** Disable external entity resolution / untrusted remote schemas (Xerces/libxml2 attack surface).
+  - **`Note`:** Very verbose XML; use only when mandate requires GML/INSPIRE.
+- **Observed Creation Options (15):** `XSISCHEMAURI`, `XSISCHEMA`, `PREFIX`, `STRIP_PREFIX`, `TARGET_NAMESPACE`, `FORMAT`, `GML_FEATURE_COLLECTION`, `GML3_LONGSRS`, `SRSNAME_FORMAT`, `WRITE_FEATURE_BOUNDED_BY`, `SPACE_INDENTATION`, `SRSDIMENSION_LOC`, `GML_ID`, `NAME`, `DESCRIPTION`
+- **Observed Open Options (19):** `XSD`, `GFS_TEMPLATE`, `WRITE_GFS`, `FORCE_SRS_DETECTION`, `EMPTY_AS_NULL`, `GML_ATTRIBUTES_TO_OGR_FIELDS`, `INVERT_AXIS_ORDER_IF_LAT_LONG`, `CONSIDER_EPSG_AS_URN`, `SWAP_COORDINATES`, `READ_MODE`, `EXPOSE_GML_ID`, `EXPOSE_FID`, `OGR_SCHEMA`, `DOWNLOAD_SCHEMA`, `REGISTRY`, `USE_BBOX`, `USE_SCHEMA_IMPORT`, `SKIP_CORRUPTED_FEATURES` …
+:::
+
+::: {.driver-card .tier-c}
+### #23 `GDALG` — GDAL Streamed Algorithm driver (**56.84 / 100**, Tier **C**)
+
+- **Docs:** [GDALG on gdal.org](https://gdal.org/en/stable/drivers/vector/gdalg.html) | **Archetype:** `vrt_v` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** Yes
+- **License & Deps:** `permissive` (MIT) — json-c
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `80` · SRS `60` · Store `37` · Cloud `46` · Interop `60` · GDAL `43` · Deps `97` · Tests `35` · Sec `40` · Arch `65`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-c}
+### #24 `MVT` — Mapbox Vector Tiles (**56.01 / 100**, Tier **C**)
+
+- **Docs:** [MVT on gdal.org](https://gdal.org/en/stable/drivers/vector/mvt.html) | **Archetype:** `mvt` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `weak_copyleft` (LGPL-2.1-or-later) — Built-in / Minimal Binary Encoders (FlatBuffers, PBF), zlib / libdeflate, GEOS
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `37` · SRS `23` · Store `57` · Cloud `49` · Interop `90` · GDAL `70` · Deps `80` · Tests `35` · Sec `60` · Arch `55`
+- **Settings (Dataset opts: `19`, Layer opts: `4`, Open opts: `9`):**
+  - **`FORMAT`:** DIRECTORY (or MBTILES/PMTiles for single-file cloud hosting).
+  - **`MINZOOM / MAXZOOM`:** Tune tightly to feature density; simplify aggressively at low zooms.
+  - **`COMPRESS`:** YES (gzip) if serving directly from object store with Content-Encoding: gzip.
+  - **`BUFFER`:** 5-80 pixels so wide strokes/labels don't clip across tile seams.
+  - **`SIMPLIFICATION`:** 1-10 at low zooms; 0 only at maxzoom if needed.
+  - **`Note`:** Visualization-only quantized format (default 4096 extent). Never use as source-of-truth GIS storage.
+- **Observed Creation Options (19):** `NAME`, `DESCRIPTION`, `TYPE`, `FORMAT`, `TILE_EXTENSION`, `MINZOOM`, `MAXZOOM`, `CONF`, `SIMPLIFICATION`, `SIMPLIFICATION_MAX_ZOOM`, `EXTENT`, `BUFFER`, `MAX_SIZE`, `MAX_FEATURES`, `COMPRESS`, `TEMPORARY_DB`, `BOUNDS`, `CENTER`, `TILING_SCHEME`
+- **Observed Layer Creation Options (4):** `MINZOOM`, `MAXZOOM`, `NAME`, `DESCRIPTION`
+- **Observed Open Options (9):** `X`, `Y`, `Z`, `METADATA_FILE`, `CLIP`, `TILE_EXTENSION`, `TILE_COUNT_TO_ESTABLISH_FEATURE_DEFN`, `JSON_FIELD`, `ADD_TILE_FIELDS`
+:::
+
+::: {.driver-card .tier-c}
+### #25 `JSONFG` — OGC Features and Geometries JSON (**55.97 / 100**, Tier **C**)
+
+- **Docs:** [JSONFG on gdal.org](https://gdal.org/en/stable/drivers/vector/jsonfg.html) | **Archetype:** `jsonfg` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — json-c, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `70` · SRS `50` · Store `40` · Cloud `26` · Interop `77` · GDAL `67` · Deps `87` · Tests `35` · Sec `55` · Arch `50`
+- **Settings (Dataset opts: `1`, Layer opts: `9`, Open opts: `1`):**
+  - **`General Recommendation`:** Emerging OGC Features and Geometries JSON successor addressing GeoJSON's WGS84-only & 3D limits; watch adoption, use GPKG/FlatGeobuf/GeoParquet for broad compat today.
+- **Observed Creation Options (1):** `SINGLE_LAYER`
+- **Observed Layer Creation Options (9):** `COORDINATE_PRECISION_GEOMETRY`, `COORDINATE_PRECISION_PLACE`, `WRITE_GEOMETRY`, `SIGNIFICANT_FIGURES`, `ID_FIELD`, `ID_TYPE`, `ID_GENERATE`, `MEASURE_UNIT`, `MEASURE_DESCRIPTION`
+- **Observed Open Options (1):** `GEOMETRY_ELEMENT`
+:::
+
+::: {.driver-card .tier-c}
+### #26 `Elasticsearch` — Elastic Search (**53.74 / 100**, Tier **C**)
+
+- **Docs:** [Elasticsearch on gdal.org](https://gdal.org/en/stable/drivers/vector/elasticsearch.html) | **Archetype:** `cloud_api` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (curl (MIT-like)) — libcurl, json-c
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `57` · SRS `37` · Store `47` · Cloud `57` · Interop `57` · GDAL `67` · Deps `90` · Tests `30` · Sec `55` · Arch `30`
+- **Settings (Dataset opts: `0`, Layer opts: `21`, Open opts: `18`):**
+  - **`General`:** Exposes 0 dataset creation, 21 layer creation, and 18 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Layer Creation Options (21):** `INDEX_NAME`, `INDEX_DEFINITION`, `MAPPING_NAME`, `MAPPING`, `WRITE_MAPPING`, `OVERWRITE`, `OVERWRITE_INDEX`, `GEOMETRY_NAME`, `GEOM_MAPPING_TYPE`, `GEO_SHAPE_ENCODING`, `GEOM_PRECISION`, `STORE_FIELDS`, `STORED_FIELDS`, `NOT_ANALYZED_FIELDS`, `NOT_INDEXED_FIELDS`, `FIELDS_WITH_RAW_VALUE`, `BULK_INSERT`, `BULK_SIZE`, `DOT_AS_NESTED_FIELD`, `IGNORE_SOURCE_ID`, `FID`
+- **Observed Open Options (18):** `HOST`, `PORT`, `USERPWD`, `LAYER`, `AGGREGATION`, `BATCH_SIZE`, `FEATURE_COUNT_TO_ESTABLISH_FEATURE_DEFN`, `SINGLE_QUERY_TIMEOUT`, `SINGLE_QUERY_TERMINATE_AFTER`, `FEATURE_ITERATION_TIMEOUT`, `FEATURE_ITERATION_TERMINATE_AFTER`, `JSON_FIELD`, `FLATTEN_NESTED_ATTRIBUTES`, `BULK_INSERT`, `BULK_SIZE`, `FID`, `FORWARD_HTTP_HEADERS_FROM_ENV`, `ADD_SOURCE_INDEX_NAME`
+:::
+
+::: {.driver-card .tier-c}
+### #27 `MSSQLSpatial` — Microsoft SQL Server Spatial Database (**53.52 / 100**, Tier **C**)
+
+- **Docs:** [MSSQLSpatial on gdal.org](https://gdal.org/en/stable/drivers/vector/mssqlspatial.html) | **Archetype:** `db_other` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `weak_copyleft` (LGPL-2.1+ (unixODBC) / Proprietary (MS ODBC)) — unixODBC / iODBC / SQL Server ODBC, PROJ
+- **Lock-in risk:** Moderate (driver config) | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `83` · SRS `50` · Store `43` · Cloud `57` · Interop `40` · GDAL `70` · Deps `67` · Tests `30` · Sec `50` · Arch `30`
+- **Settings (Dataset opts: `0`, Layer opts: `14`, Open opts: `0`):**
+  - **`General`:** Exposes 0 dataset creation, 14 layer creation, and 0 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Layer Creation Options (14):** `GEOM_TYPE`, `OVERWRITE`, `LAUNDER`, `PRECISION`, `DIM`, `GEOMETRY_NAME`, `SCHEMA`, `SRID`, `SPATIAL_INDEX`, `UPLOAD_GEOM_FORMAT`, `FID`, `FID64`, `GEOMETRY_NULLABLE`, `EXTRACT_SCHEMA_FROM_LAYER_NAME`
+:::
+
+::: {.driver-card .tier-c}
+### #28 `NGW` — NextGIS Web (**52.90 / 100**, Tier **C**)
+
+- **Docs:** [NGW on gdal.org](https://gdal.org/en/stable/drivers/vector/ngw.html) | **Archetype:** `cloud_api` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** Yes
+- **License & Deps:** `permissive` (curl (MIT-like)) — libcurl, json-c
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `57` · SRS `37` · Store `47` · Cloud `49` · Interop `47` · GDAL `70` · Deps `90` · Tests `30` · Sec `55` · Arch `45`
+- **Settings (Dataset opts: `16`, Layer opts: `3`, Open opts: `12`):**
+  - **`General`:** Exposes 16 dataset creation, 3 layer creation, and 12 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (16):** `KEY`, `DESCRIPTION`, `RASTER_STYLE_NAME`, `USERPWD`, `PAGE_SIZE`, `BATCH_SIZE`, `NATIVE_DATA`, `CACHE_EXPIRES`, `CACHE_MAX_SIZE`, `JSON_DEPTH`, `RASTER_QML_PATH`, `EXTENSIONS`, `CONNECTTIMEOUT`, `TIMEOUT`, `MAX_RETRY`, `RETRY_DELAY`
+- **Observed Layer Creation Options (3):** `OVERWRITE`, `KEY`, `DESCRIPTION`
+- **Observed Open Options (12):** `USERPWD`, `PAGE_SIZE`, `BATCH_SIZE`, `NATIVE_DATA`, `CACHE_EXPIRES`, `CACHE_MAX_SIZE`, `JSON_DEPTH`, `EXTENSIONS`, `CONNECTTIMEOUT`, `TIMEOUT`, `MAX_RETRY`, `RETRY_DELAY`
+:::
+
+::: {.driver-card .tier-c}
+### #29 `LIBKML` — Keyhole Markup Language (LIBKML) (**52.71 / 100**, Tier **C**)
+
+- **Docs:** [LIBKML on gdal.org](https://gdal.org/en/stable/drivers/vector/libkml.html) | **Archetype:** `kml` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (BSD-3-Clause) — libkml, zlib / libdeflate, libexpat
+- **Lock-in risk:** Low | **gdal-autotest2:** 9 files, 3,769 LOC, 41 tests, 723 asserts, 1 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `50` · SRS `37` · Store `33` · Cloud `17` · Interop `83` · GDAL `70` · Deps `73` · Tests `75` · Sec `40` · Arch `55`
+- **Settings (Dataset opts: `24`, Layer opts: `46`, Open opts: `0`):**
+  - **`Note`:** Richer Google Earth styling & KMZ compression than KML driver, but depends on aging low-maintenance libkml C++ library.
+- **Observed Creation Options (24):** `DOCUMENT_ID`, `AUTHOR_NAME`, `AUTHOR_URI`, `AUTHOR_EMAIL`, `LINK`, `PHONENUMBER`, `NAME`, `VISIBILITY`, `OPEN`, `SNIPPET`, `DESCRIPTION`, `LISTSTYLE_TYPE`, `LISTSTYLE_ICON_HREF`, `*_BALLOONSTYLE_BGCOLOR`, `*_BALLOONSTYLE_TEXT`, `NLC_MINREFRESHPERIOD`, `NLC_MAXSESSIONLENGTH`, `NLC_COOKIE`, `NLC_MESSAGE`, `NLC_LINKNAME`, `NLC_LINKDESCRIPTION`, `NLC_LINKSNIPPET`, `NLC_EXPIRES`, `UPDATE_TARGETHREF`
+- **Observed Layer Creation Options (35+):** `NAME`, `VISIBILITY`, `OPEN`, `SNIPPET`, `DESCRIPTION`, `LOOKAT_LONGITUDE`, `LOOKAT_LATITUDE`, `LOOKAT_RANGE`, `LOOKAT_HEADING`, `LOOKAT_TILT`, `LOOKAT_ALTITUDE`, `LOOKAT_ALTITUDEMODE`, `CAMERA_LONGITUDE`, `CAMERA_LATITUDE`, `CAMERA_HEADING`, `CAMERA_TILT`, `CAMERA_ROLL`, `CAMERA_ALTITUDE`, `CAMERA_ALTITUDEMODE`, `ADD_REGION`, `REGION_XMIN`, `REGION_YMIN`, `REGION_XMAX`, `REGION_YMAX`, `REGION_MIN_LOD_PIXELS` …
+:::
+
+::: {.driver-card .tier-c}
+### #30 `GMLAS` — Geography Markup Language (GML) driven by application schemas (**52.55 / 100**, Tier **C**)
+
+- **Docs:** [GMLAS on gdal.org](https://gdal.org/en/stable/drivers/vector/gmlas.html) | **Archetype:** `gml_xsd` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (Apache-2.0) — Apache Xerces-C++, SQLite 3, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 20 files, 16,080 LOC, 349 tests, 2037 asserts, 1 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `87` · SRS `63` · Store `23` · Cloud `14` · Interop `67` · GDAL `53` · Deps `67` · Tests `80` · Sec `35` · Arch `35`
+- **Settings (Dataset opts: `12`, Layer opts: `0`, Open opts: `11`):**
+  - **`General`:** Exposes 12 dataset creation, 0 layer creation, and 11 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (12):** `INPUT_XSD`, `CONFIG_FILE`, `LAYERS`, `SRSNAME_FORMAT`, `INDENT_SIZE`, `COMMENT`, `LINEFORMAT`, `WRAPPING`, `TIMESTAMP`, `WFS20_SCHEMALOCATION`, `GENERATE_XSD`, `OUTPUT_XSD_FILENAME`
+- **Observed Open Options (11):** `XSD`, `CONFIG_FILE`, `EXPOSE_METADATA_LAYERS`, `SCHEMA_FULL_CHECKING`, `HANDLE_MULTIPLE_IMPORTS`, `VALIDATE`, `FAIL_IF_VALIDATION_ERROR`, `REFRESH_CACHE`, `SWAP_COORDINATES`, `REMOVE_UNUSED_LAYERS`, `REMOVE_UNUSED_FIELDS`
+:::
+
+::: {.driver-card .tier-c}
+### #31 `MySQL` — MySQL (**52.55 / 100**, Tier **C**)
+
+- **Docs:** [MySQL on gdal.org](https://gdal.org/en/stable/drivers/vector/mysql.html) | **Archetype:** `db_other` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `copyleft_gpl` (GPL-2.0 / LGPL-2.1) — libmysqlclient / MariaDB Connector/C, PROJ
+- **Lock-in risk:** Low | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `77` · SRS `50` · Store `43` · Cloud `49` · Interop `50` · GDAL `67` · Deps `70` · Tests `30` · Sec `50` · Arch `25`
+- **Settings (Dataset opts: `0`, Layer opts: `8`, Open opts: `6`):**
+  - **`General`:** Exposes 0 dataset creation, 8 layer creation, and 6 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Layer Creation Options (8):** `OVERWRITE`, `LAUNDER`, `PRECISION`, `GEOMETRY_NAME`, `SPATIAL_INDEX`, `FID`, `FID64`, `ENGINE`
+- **Observed Open Options (6):** `DBNAME`, `PORT`, `USER`, `PASSWORD`, `HOST`, `TABLES`
+:::
+
+::: {.driver-card .tier-c}
+### #32 `GPX` — GPX (**52.53 / 100**, Tier **C**)
+
+- **Docs:** [GPX on gdal.org](https://gdal.org/en/stable/drivers/vector/gpx.html) | **Archetype:** `gps_xml` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — libexpat
+- **Lock-in risk:** None | **gdal-autotest2:** 6 files, 3,353 LOC, 52 tests, 497 asserts, 1 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `43` · SRS `20` · Store `33` · Cloud `20` · Interop `77` · GDAL `67` · Deps `97` · Tests `80` · Sec `45` · Arch `55`
+- **Settings (Dataset opts: `20`, Layer opts: `2`, Open opts: `3`):**
+  - **`General`:** Exposes 20 dataset creation, 2 layer creation, and 3 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (20):** `LINEFORMAT`, `GPX_USE_EXTENSIONS`, `GPX_EXTENSIONS_NS`, `GPX_EXTENSIONS_NS_URL`, `METADATA_AUTHOR_EMAIL`, `METADATA_AUTHOR_NAME`, `METADATA_AUTHOR_LINK_HREF`, `METADATA_AUTHOR_LINK_TEXT`, `METADATA_AUTHOR_LINK_TYPE`, `METADATA_COPYRIGHT_AUTHOR`, `METADATA_COPYRIGHT_LICENSE`, `METADATA_COPYRIGHT_YEAR`, `METADATA_DESCRIPTION`, `METADATA_KEYWORDS`, `METADATA_LINK_*_HREF`, `METADATA_LINK_*_TEXT`, `METADATA_LINK_*_TYPE`, `METADATA_NAME`, `METADATA_TIME`, `CREATOR`
+- **Observed Layer Creation Options (2):** `FORCE_GPX_TRACK`, `FORCE_GPX_ROUTE`
+- **Observed Open Options (3):** `N_MAX_LINKS`, `ELE_AS_25D`, `SHORT_NAMES`
+:::
+
+::: {.driver-card .tier-c}
+### #33 `KML` — Keyhole Markup Language (KML) (**52.24 / 100**, Tier **C**)
+
+- **Docs:** [KML on gdal.org](https://gdal.org/en/stable/drivers/vector/kml.html) | **Archetype:** `kml` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — libexpat
+- **Lock-in risk:** None | **gdal-autotest2:** 8 files, 3,573 LOC, 38 tests, 678 asserts, 1 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `50` · SRS `33` · Store `27` · Cloud `17` · Interop `83` · GDAL `53` · Deps `97` · Tests `75` · Sec `40` · Arch `55`
+- **Settings (Dataset opts: `5`, Layer opts: `0`, Open opts: `0`):**
+  - **`General Recommendation`:** Prefer KML (built-in expat) for simple read/export or LIBKML for full styling/KMZ when targeting Google Earth; always WGS84 (EPSG:4326).
+- **Observed Creation Options (5):** `DOCUMENT_ID`, `GPX_USE_EXTENSIONS`, `NameField`, `DescriptionField`, `AltitudeMode`
+:::
+
+::: {.driver-card .tier-c}
+### #34 `S57` — IHO S-57 (ENC) (**52.20 / 100**, Tier **C**)
+
+- **Docs:** [S57 on gdal.org](https://gdal.org/en/stable/drivers/vector/s57.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `60` · SRS `50` · Store `30` · Cloud `26` · Interop `63` · GDAL `67` · Deps `100` · Tests `30` · Sec `45` · Arch `50`
+- **Settings (Dataset opts: `23`, Layer opts: `0`, Open opts: `9`):**
+  - **`General`:** Exposes 23 dataset creation, 0 layer creation, and 9 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (23):** `S57_EXPP`, `S57_INTU`, `S57_EDTN`, `S57_UPDN`, `S57_UADT`, `S57_ISDT`, `S57_STED`, `S57_AGEN`, `S57_COMT`, `S57_AALL`, `S57_NALL`, `S57_NOMR`, `S57_NOGR`, `S57_NOLR`, `S57_NOIN`, `S57_NOCN`, `S57_NOED`, `S57_HDAT`, `S57_VDAT`, `S57_SDAT`, `S57_CSCL`, `S57_COMF`, `S57_SOMF`
+- **Observed Open Options (9):** `UPDATES`, `SPLIT_MULTIPOINT`, `ADD_SOUNDG_DEPTH`, `RETURN_PRIMITIVES`, `PRESERVE_EMPTY_NUMBERS`, `LNAM_REFS`, `RETURN_LINKAGES`, `RECODE_BY_DSSI`, `LIST_AS_STRING`
+:::
+
+::: {.driver-card .tier-c}
+### #35 `VDV` — VDV-451/VDV-452/INTREST Data Format (**52.05 / 100**, Tier **C**)
+
+- **Docs:** [VDV on gdal.org](https://gdal.org/en/stable/drivers/vector/vdv.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `70` · SRS `43` · Store `30` · Cloud `26` · Interop `63` · GDAL `63` · Deps `100` · Tests `30` · Sec `45` · Arch `45`
+- **Settings (Dataset opts: `1`, Layer opts: `14`, Open opts: `0`):**
+  - **`General`:** Exposes 1 dataset creation, 14 layer creation, and 0 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (1):** `SINGLE_FILE`
+- **Observed Layer Creation Options (14):** `EXTENSION`, `PROFILE`, `PROFILE_STRICT`, `CREATE_ALL_FIELDS`, `STANDARD_HEADER`, `HEADER_SRC`, `HEADER_SRC_DATE`, `HEADER_SRC_TIME`, `HEADER_CHS`, `HEADER_VER`, `HEADER_IFV`, `HEADER_DVE`, `HEADER_FFT`, `HEADER_*`
+:::
+
+::: {.driver-card .tier-c}
+### #36 `GTFS` — General Transit Feed Specification (**51.88 / 100**, Tier **C**)
+
+- **Docs:** [GTFS on gdal.org](https://gdal.org/en/stable/drivers/vector/gtfs.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `53` · SRS `37` · Store `43` · Cloud `23` · Interop `90` · GDAL `37` · Deps `100` · Tests `30` · Sec `45` · Arch `55`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-c}
+### #37 `CARTO` — Carto (**51.31 / 100**, Tier **C**)
+
+- **Docs:** [CARTO on gdal.org](https://gdal.org/en/stable/drivers/vector/carto.html) | **Archetype:** `cloud_api` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (curl (MIT-like)) — libcurl, json-c
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `63` · SRS `37` · Store `47` · Cloud `49` · Interop `47` · GDAL `57` · Deps `90` · Tests `30` · Sec `55` · Arch `30`
+- **Settings (Dataset opts: `0`, Layer opts: `4`, Open opts: `4`):**
+  - **`General`:** Exposes 0 dataset creation, 4 layer creation, and 4 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Layer Creation Options (4):** `OVERWRITE`, `LAUNDER`, `GEOMETRY_NULLABLE`, `CARTODBFY`
+- **Observed Open Options (4):** `API_KEY`, `ACCOUNT`, `BATCH_INSERT`, `COPY_MODE`
+:::
+
+::: {.driver-card .tier-c}
+### #38 `AmigoCloud` — AmigoCloud (**50.98 / 100**, Tier **C**)
+
+- **Docs:** [AmigoCloud on gdal.org](https://gdal.org/en/stable/drivers/vector/amigocloud.html) | **Archetype:** `cloud_api` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (curl (MIT-like)) — libcurl, json-c
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `63` · SRS `37` · Store `47` · Cloud `49` · Interop `47` · GDAL `53` · Deps `90` · Tests `30` · Sec `55` · Arch `30`
+- **Settings (Dataset opts: `0`, Layer opts: `1`, Open opts: `2`):**
+  - **`General`:** Exposes 0 dataset creation, 1 layer creation, and 2 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Layer Creation Options (1):** `GEOMETRY_NULLABLE`
+- **Observed Open Options (2):** `AMIGOCLOUD_API_KEY`, `OVERWRITE`
+:::
+
+::: {.driver-card .tier-c}
+### #39 `MapML` — MapML (**50.89 / 100**, Tier **C**)
+
+- **Docs:** [MapML on gdal.org](https://gdal.org/en/stable/drivers/vector/mapml.html) | **Archetype:** `cloud_api` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — libexpat, libxml2
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `57` · SRS `37` · Store `47` · Cloud `63` · Interop `47` · GDAL `53` · Deps `80` · Tests `30` · Sec `55` · Arch `30`
+- **Settings (Dataset opts: `7`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** Exposes 7 dataset creation, 0 layer creation, and 0 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (7):** `HEAD`, `EXTENT_UNITS`, `EXTENT_XMIN`, `EXTENT_YMIN`, `EXTENT_XMAX`, `EXTENT_YMAX`, `HEAD_LINKS`
+:::
+
+::: {.driver-card .tier-c}
+### #40 `GeoRSS` — GeoRSS (**50.77 / 100**, Tier **C**)
+
+- **Docs:** [GeoRSS on gdal.org](https://gdal.org/en/stable/drivers/vector/georss.html) | **Archetype:** `gps_xml` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — libexpat
+- **Lock-in risk:** None | **gdal-autotest2:** 4 files, 600 LOC, 2 tests, 62 asserts, 1 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `43` · SRS `20` · Store `33` · Cloud `20` · Interop `77` · GDAL `60` · Deps `97` · Tests `75` · Sec `45` · Arch `45`
+- **Settings (Dataset opts: `11`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** Exposes 11 dataset creation, 0 layer creation, and 0 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (11):** `FORMAT`, `GEOM_DIALECT`, `USE_EXTENSIONS`, `WRITE_HEADER_AND_FOOTER`, `HEADER`, `TITLE`, `DESCRIPTION`, `LINK`, `UPDATED`, `AUTHOR_NAME`, `ID`
+:::
+
+::: {.driver-card .tier-c}
+### #41 `Selafin` — Selafin (**50.52 / 100**, Tier **C**)
+
+- **Docs:** [Selafin on gdal.org](https://gdal.org/en/stable/drivers/vector/selafin.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `60` · SRS `43` · Store `30` · Cloud `26` · Interop `63` · GDAL `60` · Deps `100` · Tests `30` · Sec `45` · Arch `45`
+- **Settings (Dataset opts: `2`, Layer opts: `1`, Open opts: `0`):**
+  - **`General`:** Exposes 2 dataset creation, 1 layer creation, and 0 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (2):** `TITLE`, `DATE`
+- **Observed Layer Creation Options (1):** `DATE`
+:::
+
+::: {.driver-card .tier-c}
+### #42 `PGeo` — ESRI Personal GeoDatabase (**50.16 / 100**, Tier **C**)
+
+- **Docs:** [PGeo on gdal.org](https://gdal.org/en/stable/drivers/vector/pgeo.html) | **Archetype:** `db_other` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `weak_copyleft` (LGPL-2.1+ (unixODBC) / Proprietary (MS ODBC)) — unixODBC / iODBC / SQL Server ODBC, PROJ
+- **Lock-in risk:** Moderate (driver config) | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `83` · SRS `50` · Store `43` · Cloud `54` · Interop `40` · GDAL `43` · Deps `67` · Tests `30` · Sec `50` · Arch `25`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `1`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 1 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (1):** `LIST_ALL_TABLES`
+:::
+
+::: {.driver-card .tier-c}
+### #43 `DXF` — AutoCAD DXF (**49.73 / 100**, Tier **C**)
+
+- **Docs:** [DXF on gdal.org](https://gdal.org/en/stable/drivers/vector/dxf.html) | **Archetype:** `cad_open` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `53` · SRS `40` · Store `33` · Cloud `23` · Interop `60` · GDAL `63` · Deps `100` · Tests `30` · Sec `45` · Arch `50`
+- **Settings (Dataset opts: `5`, Layer opts: `0`, Open opts: `8`):**
+  - **`General`:** Exposes 5 dataset creation, 0 layer creation, and 8 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (5):** `HEADER`, `TRAILER`, `FIRST_ENTITY`, `INSUNITS`, `MEASUREMENT`
+- **Observed Open Options (8):** `CLOSED_LINE_AS_POLYGON`, `INLINE_BLOCKS`, `MERGE_BLOCK_GEOMETRIES`, `TRANSLATE_ESCAPE_SEQUENCES`, `INCLUDE_RAW_CODE_VALUES`, `3D_EXTENSIBLE_MODE`, `HATCH_TOLEARNCE`, `ENCODING`
+:::
+
+::: {.driver-card .tier-c}
+### #44 `ODBC` — Open Database Connectivity (ODBC) (**49.36 / 100**, Tier **C**)
+
+- **Docs:** [ODBC on gdal.org](https://gdal.org/en/stable/drivers/vector/odbc.html) | **Archetype:** `db_other` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `weak_copyleft` (LGPL-2.1+ (unixODBC) / Proprietary (MS ODBC)) — unixODBC / iODBC / SQL Server ODBC, PROJ
+- **Lock-in risk:** Moderate (driver config) | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `77` · SRS `50` · Store `43` · Cloud `54` · Interop `40` · GDAL `43` · Deps `67` · Tests `30` · Sec `50` · Arch `25`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `1`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 1 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (1):** `LIST_ALL_TABLES`
+:::
+
+::: {.driver-card .tier-c}
+### #45 `PLScenes` — Planet Labs Scenes API (**49.20 / 100**, Tier **C**)
+
+- **Docs:** [PLScenes on gdal.org](https://gdal.org/en/stable/drivers/vector/plscenes.html) | **Archetype:** `cloud_api` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** Yes
+- **License & Deps:** `permissive` (curl (MIT-like)) — libcurl, json-c
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `57` · SRS `37` · Store `47` · Cloud `49` · Interop `47` · GDAL `40` · Deps `90` · Tests `30` · Sec `55` · Arch `35`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `10`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 10 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (10):** `VERSION`, `API_KEY`, `FOLLOW_LINKS`, `SCENE`, `ITEMTYPES`, `ASSET`, `RANDOM_ACCESS`, `ACTIVATION_TIMEOUT`, `FILTER`, `METADATA`
+:::
+
+::: {.driver-card .tier-c}
+### #46 `WFS` — OGC WFS (Web Feature Service) (**49.13 / 100**, Tier **C**)
+
+- **Docs:** [WFS on gdal.org](https://gdal.org/en/stable/drivers/vector/wfs.html) | **Archetype:** `ogc_xml_api` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (curl (MIT-like)) — libcurl, libexpat, libxml2, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `63` · SRS `47` · Store `27` · Cloud `40` · Interop `80` · GDAL `43` · Deps `83` · Tests `30` · Sec `40` · Arch `20`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `6`):**
+  - **`OGR_WFS_PAGING_ALLOWED`:** YES (avoids silent truncation at server maxFeatures cap!).
+  - **`Note`:** Legacy XML API; migrate services to OGC API - Features (OAPIF) when possible.
+- **Observed Open Options (6):** `URL`, `TRUST_CAPABILITIES_BOUNDS`, `EMPTY_AS_NULL`, `INVERT_AXIS_ORDER_IF_LAT_LONG`, `CONSIDER_EPSG_AS_URN`, `EXPOSE_GML_ID`
+:::
+
+::: {.driver-card .tier-c}
+### #47 `INTERLIS 1` — Interlis 1 (**48.91 / 100**, Tier **C**)
+
+- **Docs:** [INTERLIS 1 on gdal.org](https://gdal.org/en/stable/drivers/vector/ili.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `67` · SRS `43` · Store `30` · Cloud `23` · Interop `60` · GDAL `43` · Deps `100` · Tests `30` · Sec `45` · Arch `45`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `1`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 1 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (1):** `MODEL`
+:::
+
+::: {.driver-card .tier-c}
+### #48 `LVBAG` — Kadaster LV BAG Extract 2.0 (**48.88 / 100**, Tier **C**)
+
+- **Docs:** [LVBAG on gdal.org](https://gdal.org/en/stable/drivers/vector/lvbag.html) | **Archetype:** `gml_xsd` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — libexpat, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `87` · SRS `63` · Store `23` · Cloud `14` · Interop `67` · GDAL `37` · Deps `87` · Tests `30` · Sec `35` · Arch `35`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `2`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 2 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (2):** `AUTOCORRECT_INVALID_DATA`, `LEGACY_ID`
+:::
+
+::: {.driver-card .tier-c}
+### #49 `EEDA` — Earth Engine Data API (**48.85 / 100**, Tier **C**)
+
+- **Docs:** [EEDA on gdal.org](https://gdal.org/en/stable/drivers/vector/eeda.html) | **Archetype:** `cloud_api` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (curl (MIT-like)) — libcurl, json-c
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `57` · SRS `37` · Store `47` · Cloud `49` · Interop `47` · GDAL `40` · Deps `90` · Tests `30` · Sec `55` · Arch `30`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `2`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 2 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (2):** `COLLECTION`, `VSI_PATH_FOR_AUTH`
+:::
+
+::: {.driver-card .tier-c}
+### #50 `WAsP` — WAsP .map format (**48.85 / 100**, Tier **C**)
+
+- **Docs:** [WAsP on gdal.org](https://gdal.org/en/stable/drivers/vector/wasp.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `60` · SRS `43` · Store `30` · Cloud `26` · Interop `63` · GDAL `43` · Deps `100` · Tests `30` · Sec `45` · Arch `45`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-c}
+### #51 `EDIGEO` — French EDIGEO exchange format (**48.84 / 100**, Tier **C**)
+
+- **Docs:** [EDIGEO on gdal.org](https://gdal.org/en/stable/drivers/vector/edigeo.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `60` · SRS `53` · Store `30` · Cloud `23` · Interop `63` · GDAL `37` · Deps `100` · Tests `30` · Sec `45` · Arch `45`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-c .no-src}
+### #52 `MongoDBv3` — MongoDBv3 (**48.67 / 100**, Tier **C**) **[NO-SOURCE-INSPECTION]**
+
+- **Docs:** [MongoDBv3 on gdal.org](https://gdal.org/en/stable/drivers/vector/mongodbv3.html) | **Archetype:** `db_other` | **Built locally:** Optional / external SDK | **Dual-mode:** No
+- **License & Deps:** `restrictive_agpl` (Apache-2.0 (driver) / SSPL (server)) — mongo-cxx-driver, json-c
+- **Lock-in risk:** High (SSPL server) | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `77` · SRS `50` · Store `43` · Cloud `46` · Interop `40` · GDAL `63` · Deps `50` · Tests `30` · Sec `50` · Arch `25`
+- **Settings (Dataset opts: `7`, Layer opts: `0`, Open opts: `0`):**
+  - **`Licensing Warning`:** MongoDB server uses non-OSI SSPL license (server source NOT inspected). Consider PostGIS for relational+spatial workloads.
+- **Observed Creation Options (7):** `OVERWRITE`, `GEOMETRY_NAME`, `SPATIAL_INDEX`, `FID`, `WRITE_OGR_METADATA`, `DOT_AS_NESTED_FIELD`, `IGNORE_SOURCE_ID`
+:::
+
+::: {.driver-card .tier-c}
+### #53 `SXF` — Storage and eXchange Format (**48.51 / 100**, Tier **C**)
+
+- **Docs:** [SXF on gdal.org](https://gdal.org/en/stable/drivers/vector/sxf.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `60` · SRS `43` · Store `30` · Cloud `23` · Interop `63` · GDAL `43` · Deps `100` · Tests `30` · Sec `45` · Arch `45`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `3`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 3 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (3):** `SXF_LAYER_FULLNAME`, `SXF_RSC_FILENAME`, `SXF_SET_VERTCS`
+:::
+
+::: {.driver-card .tier-c}
+### #54 `TIGER` — U.S. Census TIGER/Line (**48.18 / 100**, Tier **C**)
+
+- **Docs:** [TIGER on gdal.org](https://gdal.org/en/stable/drivers/vector/tiger.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `60` · SRS `43` · Store `30` · Cloud `23` · Interop `63` · GDAL `40` · Deps `100` · Tests `30` · Sec `45` · Arch `45`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-c}
+### #55 `UK .NTF` — UK .NTF (**48.18 / 100**, Tier **C**)
+
+- **Docs:** [UK .NTF on gdal.org](https://gdal.org/en/stable/drivers/vector/ntf.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `60` · SRS `43` · Store `30` · Cloud `23` · Interop `63` · GDAL `40` · Deps `100` · Tests `30` · Sec `45` · Arch `45`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-c}
+### #56 `ESRI Shapefile` — ESRI Shapefile (**48.09 / 100**, Tier **C**)
+
+- **Docs:** [ESRI Shapefile on gdal.org](https://gdal.org/en/stable/drivers/vector/shapefile.html) | **Archetype:** `shapefile` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib), PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 14 files, 16,276 LOC, 237 tests, 2061 asserts, 1 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `33` · SRS `17` · Store `23` · Cloud `49` · Interop `67` · GDAL `60` · Deps `90` · Tests `65` · Sec `40` · Arch `40`
+- **Settings (Dataset opts: `0`, Layer opts: `8`, Open opts: `6`):**
+  - **`ENCODING`:** UTF-8 (CRITICAL: writes .cpg file; avoids mojibake!).
+  - **`SPATIAL_INDEX`:** Create .qix via ogrinfo SQL 'CREATE SPATIAL INDEX ON layer' if forced to ship .shp.
+  - **`RESIZE`:** YES only to compact DBF after deletions.
+  - **`2GB_LIMIT`:** Hard ceiling ~2 GB for .shp/.dbf — split or migrate immediately!
+  - **`Migration Warning`:** Avoid for new work! 10-char field truncation, 254-char string limit, no NULL distinction in many types, no DateTime (date only), mixed geom ban, 5+ fragile sidecar files. Migrate to GPKG, GeoParquet, or FlatGeobuf.
+- **Observed Layer Creation Options (8):** `SHPT`, `2GB_LIMIT`, `ENCODING`, `RESIZE`, `SPATIAL_INDEX`, `DBF_DATE_LAST_UPDATE`, `AUTO_REPACK`, `DBF_EOF_CHAR`
+- **Observed Open Options (6):** `ENCODING`, `DBF_DATE_LAST_UPDATE`, `ADJUST_TYPE`, `ADJUST_GEOM_TYPE`, `AUTO_REPACK`, `DBF_EOF_CHAR`
+:::
+
+::: {.driver-card .tier-c .no-src}
+### #57 `HANA` — SAP HANA (**47.97 / 100**, Tier **C**) **[NO-SOURCE-INSPECTION]**
+
+- **Docs:** [HANA on gdal.org](https://gdal.org/en/stable/drivers/vector/hana.html) | **Archetype:** `db_other` | **Built locally:** Optional / external SDK | **Dual-mode:** No
+- **License & Deps:** `proprietary_closed` (Apache-2.0 (wrapper) / Proprietary (SAP HANA)) — SAP HANA ODBC / odbc-cpp-wrapper, PROJ
+- **Lock-in risk:** Severe (commercial DB) | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `77` · SRS `50` · Store `43` · Cloud `57` · Interop `37` · GDAL `63` · Deps `33` · Tests `30` · Sec `50` · Arch `25`
+- **Settings (Dataset opts: `11`, Layer opts: `0`, Open opts: `20`):**
+  - **`Licensing Warning`:** Connects to proprietary commercial SAP HANA server (server source NOT inspected).
+- **Observed Creation Options (11):** `OVERWRITE`, `LAUNDER`, `PRECISION`, `DEFAULT_STRING_SIZE`, `GEOMETRY_NAME`, `GEOMETRY_NULLABLE`, `SRID`, `FID`, `FID64`, `COLUMN_TYPES`, `BATCH_SIZE`
+- **Observed Open Options (20):** `DSN`, `DRIVER`, `HOST`, `PORT`, `USER`, `PASSWORD`, `DATABASE`, `USER_STORE_KEY`, `SCHEMA`, `TABLES`, `ENCRYPT`, `SSL_CRYPTO_PROVIDER`, `SSL_KEY_STORE`, `SSL_TRUST_STORE`, `SSL_VALIDATE_CERTIFICATE`, `SSL_HOST_NAME_IN_CERTIFICATE`, `CONNECTION_TIMEOUT`, `PACKET_SIZE` …
+:::
+
+::: {.driver-card .tier-c .no-src}
+### #58 `OCI` — Oracle Spatial (**47.97 / 100**, Tier **C**) **[NO-SOURCE-INSPECTION]**
+
+- **Docs:** [OCI on gdal.org](https://gdal.org/en/stable/drivers/vector/oci.html) | **Archetype:** `db_other` | **Built locally:** Optional / external SDK | **Dual-mode:** No
+- **License & Deps:** `proprietary_closed` (Proprietary (Oracle)) — Oracle Instant Client (OCI), PROJ
+- **Lock-in risk:** Severe (Oracle commercial DB) | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `77` · SRS `50` · Store `43` · Cloud `57` · Interop `37` · GDAL `67` · Deps `30` · Tests `30` · Sec `50` · Arch `25`
+- **Settings (Dataset opts: `19`, Layer opts: `0`, Open opts: `4`):**
+  - **`Licensing Warning`:** Requires proprietary Oracle Instant Client SDK (source NOT inspected). Consider PostgreSQL/PostGIS for open enterprise RDBMS.
+- **Observed Creation Options (19):** `OVERWRITE`, `TRUNCATE`, `LAUNDER`, `PRECISION`, `DIM`, `SPATIAL_INDEX`, `INDEX_PARAMETERS`, `ADD_LAYER_GTYPE`, `DIMINFO_X`, `DIMINFO_Y`, `DIMINFO_Z`, `SRID`, `MULTI_LOAD`, `MULTI_LOAD_COUNT`, `FIRST_ID`, `NO_LOGGING`, `LOADER_FILE`, `GEOMETRY_NAME`, `TIMESTAMP_WITH_TIME_ZONE`
+- **Observed Open Options (4):** `FIRST_ID`, `MULTI_LOAD`, `MULTI_LOAD_COUNT`, `WORKSPACE`
+:::
+
+::: {.driver-card .tier-c}
+### #59 `AIVector` — Artificial Intelligence powered vector driver (**47.45 / 100**, Tier **C**)
+
+- **Docs:** [AIVector on gdal.org](https://gdal.org/en/stable/drivers/vector/aivector.html) | **Archetype:** `cloud_api` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (curl (MIT-like)) — libcurl, json-c
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `57` · SRS `37` · Store `47` · Cloud `49` · Interop `43` · GDAL `30` · Deps `90` · Tests `30` · Sec `55` · Arch `30`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-c}
+### #60 `XLSX` — MS Office Open XML spreadsheet (**47.38 / 100**, Tier **C**)
+
+- **Docs:** [XLSX on gdal.org](https://gdal.org/en/stable/drivers/vector/xlsx.html) | **Archetype:** `spreadsheet` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — libexpat, zlib / libdeflate
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `53` · SRS `10` · Store `37` · Cloud `26` · Interop `73` · GDAL `57` · Deps `93` · Tests `30` · Sec `45` · Arch `45`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `2`):**
+  - **`FIELD_TYPES`:** AUTO; remember Excel has a 1,048,576 row limit and mangles dates/leading zeros — never use as a primary GIS store.
+- **Observed Open Options (2):** `FIELD_TYPES`, `HEADERS`
+:::
+
+::: {.driver-card .tier-c}
+### #61 `XODR` — OpenDRIVE Road Description Format (**47.25 / 100**, Tier **C**)
+
+- **Docs:** [XODR on gdal.org](https://gdal.org/en/stable/drivers/vector/xodr.html) | **Archetype:** `domain_std` | **Built locally:** Optional / external SDK | **Dual-mode:** No
+- **License & Deps:** `weak_copyleft` (LGPL-2.1-or-later) — libOpenDRIVE, GEOS
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `63` · SRS `50` · Store `30` · Cloud `20` · Interop `63` · GDAL `53` · Deps `67` · Tests `30` · Sec `45` · Arch `50`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `2`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 2 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (2):** `EPSILON`, `DISSOLVE_TIN`
+:::
+
+::: {.driver-card .tier-c}
+### #62 `VFK` — Czech Cadastral Exchange Data Format (**47.14 / 100**, Tier **C**)
+
+- **Docs:** [VFK on gdal.org](https://gdal.org/en/stable/drivers/vector/vfk.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `60` · SRS `43` · Store `30` · Cloud `11` · Interop `63` · GDAL `43` · Deps `100` · Tests `30` · Sec `45` · Arch `45`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `2`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 2 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (2):** `SUPPRESS_GEOMETRY`, `FILE_FIELD`
+:::
+
+::: {.driver-card .tier-c}
+### #63 `ESRIJSON` — ESRIJSON (**47.10 / 100**, Tier **C**)
+
+- **Docs:** [ESRIJSON on gdal.org](https://gdal.org/en/stable/drivers/vector/esrijson.html) | **Archetype:** `esrijson` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — json-c, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 1 files, 723 LOC, 0 tests, 100 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `53` · SRS `37` · Store `33` · Cloud `14` · Interop `63` · GDAL `40` · Deps `87` · Tests `55` · Sec `55` · Arch `40`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `2`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 2 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (2):** `FEATURE_SERVER_PAGING`, `HTTP_METHOD`
+:::
+
+::: {.driver-card .tier-c}
+### #64 `PDF` — Geospatial PDF (**47.09 / 100**, Tier **C**)
+
+- **Docs:** [PDF on gdal.org](https://gdal.org/en/stable/drivers/vector/pdf.html) | **Archetype:** `pdf_v` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** Yes
+- **License & Deps:** `copyleft_gpl` (GPL-2.0/3.0 (Poppler) \| BSD-3 (PDFium) \| LGPL-2.0+ (PoDoFo)) — Poppler / PDFium / PoDoFo, PROJ
+- **Lock-in risk:** Low | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `37` · SRS `47` · Store `37` · Cloud `23` · Interop `73` · GDAL `63` · Deps `60` · Tests `30` · Sec `40` · Arch `65`
+- **Settings (Dataset opts: `43`, Layer opts: `0`, Open opts: `8`):**
+  - **`General`:** Exposes 43 dataset creation, 0 layer creation, and 8 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (35+):** `COMPRESS`, `STREAM_COMPRESS`, `GEO_ENCODING`, `NEATLINE`, `DPI`, `WRITE_USERUNIT`, `PREDICTOR`, `JPEG_QUALITY`, `JPEG2000_DRIVER`, `TILED`, `BLOCKXSIZE`, `BLOCKYSIZE`, `LAYER_NAME`, `CLIPPING_EXTENT`, `EXTRA_RASTERS`, `EXTRA_RASTERS_LAYER_NAME`, `EXTRA_STREAM`, `EXTRA_IMAGES`, `EXTRA_LAYER_NAME`, `MARGIN`, `LEFT_MARGIN`, `RIGHT_MARGIN`, `TOP_MARGIN`, `BOTTOM_MARGIN`, `OGR_DATASOURCE` …
+- **Observed Open Options (8):** `RENDERING_OPTIONS`, `DPI`, `SAVE_DPI_TO_PAM`, `USER_PWD`, `LAYERS`, `LAYERS_OFF`, `BANDS`, `NEATLINE`
+:::
+
+::: {.driver-card .tier-c}
+### #65 `MapInfo File` — MapInfo File (**47.03 / 100**, Tier **C**)
+
+- **Docs:** [MapInfo File on gdal.org](https://gdal.org/en/stable/drivers/vector/mitab.html) | **Archetype:** `mapinfo` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib), PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 26 files, 17,075 LOC, 230 tests, 3831 asserts, 1 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `27` · SRS `40` · Store `30` · Cloud `40` · Interop `43` · GDAL `63` · Deps `90` · Tests `75` · Sec `45` · Arch `25`
+- **Settings (Dataset opts: `5`, Layer opts: `4`, Open opts: `0`):**
+  - **`FORMAT`:** TAB (binary, preferred over MIF/MID interchange).
+  - **`ENCODING`:** UTF-8 explicitly.
+  - **`BOUNDS`:** Define explicitly for non-geographic CRS to preserve coordinate precision.
+  - **`Note`:** Legacy MapInfo ecosystem format; migrate new data to GPKG/PostGIS.
+- **Observed Creation Options (5):** `FORMAT`, `SPATIAL_INDEX_MODE`, `BLOCKSIZE`, `ENCODING`, `STRICT_FIELDS_NAME_LAUNDERING`
+- **Observed Layer Creation Options (4):** `BOUNDS`, `ENCODING`, `DESCRIPTION`, `STRICT_FIELDS_NAME_LAUNDERING`
+:::
+
+::: {.driver-card .tier-c}
+### #66 `ODS` — Open Document/ LibreOffice / OpenOffice Spreadsheet (**47.00 / 100**, Tier **C**)
+
+- **Docs:** [ODS on gdal.org](https://gdal.org/en/stable/drivers/vector/ods.html) | **Archetype:** `spreadsheet` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — libexpat, zlib / libdeflate
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `53` · SRS `10` · Store `37` · Cloud `26` · Interop `70` · GDAL `53` · Deps `93` · Tests `30` · Sec `45` · Arch `50`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `2`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 2 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (2):** `FIELD_TYPES`, `HEADERS`
+:::
+
+::: {.driver-card .tier-c}
+### #67 `DGN` — Microstation DGN (**46.81 / 100**, Tier **C**)
+
+- **Docs:** [DGN on gdal.org](https://gdal.org/en/stable/drivers/vector/dgn.html) | **Archetype:** `cad_open` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `53` · SRS `37` · Store `33` · Cloud `23` · Interop `50` · GDAL `60` · Deps `100` · Tests `30` · Sec `45` · Arch `35`
+- **Settings (Dataset opts: `12`, Layer opts: `0`, Open opts: `1`):**
+  - **`General`:** Exposes 12 dataset creation, 0 layer creation, and 1 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (12):** `3D`, `SEED`, `COPY_WHOLE_SEED_FILE`, `COPY_SEED_FILE_COLOR_TABLE`, `MASTER_UNIT_NAME`, `SUB_UNIT_NAME`, `MASTER_UNIT_NAME`, `SUB_UNIT_NAME`, `SUB_UNITS_PER_MASTER_UNIT`, `UOR_PER_SUB_UNIT`, `ORIGIN`, `ENCODING`
+- **Observed Open Options (1):** `ENCODING`
+:::
+
+::: {.driver-card .tier-c}
+### #68 `CSW` — OGC CSW (Catalog  Service for the Web) (**46.76 / 100**, Tier **C**)
+
+- **Docs:** [CSW on gdal.org](https://gdal.org/en/stable/drivers/vector/csw.html) | **Archetype:** `ogc_xml_api` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (curl (MIT-like)) — libcurl, libxml2
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `63` · SRS `47` · Store `27` · Cloud `29` · Interop `80` · GDAL `37` · Deps `80` · Tests `30` · Sec `40` · Arch `20`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `5`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 5 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (5):** `URL`, `ELEMENTSETNAME`, `FULL_EXTENT_RECORDS_AS_NON_SPATIAL`, `OUTPUT_SCHEMA`, `MAX_RECORDS`
+:::
+
+::: {.driver-card .tier-c}
+### #69 `PDS` — NASA Planetary Data System (**46.66 / 100**, Tier **C**)
+
+- **Docs:** [PDS on gdal.org](https://gdal.org/en/stable/drivers/vector/pds.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `50` · SRS `43` · Store `30` · Cloud `23` · Interop `63` · GDAL `33` · Deps `100` · Tests `30` · Sec `45` · Arch `50`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-c}
+### #70 `NAS` — NAS - ALKIS (**46.55 / 100**, Tier **C**)
+
+- **Docs:** [NAS on gdal.org](https://gdal.org/en/stable/drivers/vector/nas.html) | **Archetype:** `gml_xsd` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (Apache-2.0) — Apache Xerces-C++, libexpat, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `87` · SRS `63` · Store `23` · Cloud `14` · Interop `67` · GDAL `33` · Deps `67` · Tests `30` · Sec `35` · Arch `35`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-c}
+### #71 `SOSI` — Norwegian SOSI Standard (**46.40 / 100**, Tier **C**)
+
+- **Docs:** [SOSI on gdal.org](https://gdal.org/en/stable/drivers/vector/sosi.html) | **Archetype:** `domain_std` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `60` · SRS `43` · Store `30` · Cloud `11` · Interop `60` · GDAL `40` · Deps `100` · Tests `30` · Sec `45` · Arch `45`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `1`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 1 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (1):** `appendFieldsMap`
+:::
+
+::: {.driver-card .tier-c}
+### #72 `GPSBabel` — GPSBabel (**46.22 / 100**, Tier **C**)
+
+- **Docs:** [GPSBabel on gdal.org](https://gdal.org/en/stable/drivers/vector/gpsbabel.html) | **Archetype:** `gps_xml` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `43` · SRS `20` · Store `33` · Cloud `6` · Interop `77` · GDAL `53` · Deps `100` · Tests `35` · Sec `45` · Arch `55`
+- **Settings (Dataset opts: `1`, Layer opts: `0`, Open opts: `2`):**
+  - **`General`:** Exposes 1 dataset creation, 0 layer creation, and 2 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Creation Options (1):** `GPSBABEL_DRIVER`
+- **Observed Open Options (2):** `FILENAME`, `GPSBABEL_DRIVER`
+:::
+
+::: {.driver-card .tier-c}
+### #73 `CAD` — AutoCAD Driver (**46.07 / 100**, Tier **C**)
+
+- **Docs:** [CAD on gdal.org](https://gdal.org/en/stable/drivers/vector/cad.html) | **Archetype:** `cad_open` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** Yes
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib), PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `60` · SRS `37` · Store `33` · Cloud `20` · Interop `53` · GDAL `40` · Deps `90` · Tests `30` · Sec `45` · Arch `55`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `2`):**
+  - **`General`:** Exposes 0 dataset creation, 0 layer creation, and 2 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Open Options (2):** `MODE`, `ADD_UNSUPPORTED_GEOMETRIES_DATA`
+:::
+
+::: {.driver-card .tier-c}
+### #74 `TopoJSON` — TopoJSON (**45.70 / 100**, Tier **C**)
+
+- **Docs:** [TopoJSON on gdal.org](https://gdal.org/en/stable/drivers/vector/topojson.html) | **Archetype:** `topojson` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — json-c, PROJ
+- **Lock-in risk:** None | **gdal-autotest2:** 1 files, 163 LOC, 0 tests, 8 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `37` · SRS `33` · Store `37` · Cloud `14` · Interop `77` · GDAL `33` · Deps `87` · Tests `50` · Sec `55` · Arch `40`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-d .no-src}
+### #75 `IDB` — IDB (**44.26 / 100**, Tier **D**) **[NO-SOURCE-INSPECTION]**
+
+- **Docs:** [IDB on gdal.org](https://gdal.org/en/stable/drivers/vector/idb.html) | **Archetype:** `db_other` | **Built locally:** Optional / external SDK | **Dual-mode:** No
+- **License & Deps:** `proprietary_closed` (Proprietary (IBM)) — IBM Informix DataBlade SDK, PROJ
+- **Lock-in risk:** Severe (IBM commercial DB) | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `77` · SRS `50` · Store `43` · Cloud `51` · Interop `37` · GDAL `53` · Deps `20` · Tests `30` · Sec `50` · Arch `15`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`Licensing Warning`:** Requires proprietary IBM Informix DataBlade SDK (source NOT inspected).
+:::
+
+::: {.driver-card .tier-d .no-src}
+### #76 `FileGDB` — ESRI File Geodatabase (FileGDB) (**43.37 / 100**, Tier **D**) **[NO-SOURCE-INSPECTION]**
+
+- **Docs:** [FileGDB on gdal.org](https://gdal.org/en/stable/drivers/vector/filegdb.html) | **Archetype:** `filegdb` | **Built locally:** Optional / external SDK | **Dual-mode:** No
+- **License & Deps:** `proprietary_closed` (Proprietary (Esri)) — Esri FileGDB API SDK, PROJ
+- **Lock-in risk:** Severe (closed SDK superseded by OpenFileGDB) | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `87` · SRS `60` · Store `47` · Cloud `40` · Interop `37` · GDAL `57` · Deps `20` · Tests `30` · Sec `15` · Arch `15`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`Deprecation Warning`:** Uses proprietary closed-source Esri FileGDB API SDK (source NOT inspected). Switch to GDAL's built-in MIT-licensed OpenFileGDB driver!
+:::
+
+::: {.driver-card .tier-d}
+### #77 `GRASS` — GRASS Vector Format (**42.24 / 100**, Tier **D**)
+
+- **Docs:** [GRASS on gdal.org](https://gdal.org/en/stable/drivers/vector/grass.html) | **Archetype:** `grass_v` | **Built locally:** Optional / external SDK | **Dual-mode:** Yes
+- **License & Deps:** `copyleft_gpl` (GPL-2.0-or-later) — GRASS GIS (gdal-grass plugin), PROJ
+- **Lock-in risk:** Low | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `60` · SRS `47` · Store `23` · Cloud `31` · Interop `53` · GDAL `33` · Deps `47` · Tests `30` · Sec `45` · Arch `55`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-d}
+### #78 `AVCBIN` — Arc/Info Binary Coverage (**39.56 / 100**, Tier **D**)
+
+- **Docs:** [AVCBIN on gdal.org](https://gdal.org/en/stable/drivers/vector/avcbin.html) | **Archetype:** `legacy_vec` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 4 files, 2,591 LOC, 19 tests, 523 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `40` · SRS `23` · Store `23` · Cloud `17` · Interop `37` · GDAL `27` · Deps `100` · Tests `70` · Sec `45` · Arch `25`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-d}
+### #79 `AVCE00` — Arc/Info E00 (ASCII) Coverage (**38.76 / 100**, Tier **D**)
+
+- **Docs:** [AVCE00 on gdal.org](https://gdal.org/en/stable/drivers/vector/avce00.html) | **Archetype:** `legacy_vec` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 4 files, 2,591 LOC, 19 tests, 523 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `33` · SRS `23` · Store `23` · Cloud `17` · Interop `37` · GDAL `27` · Deps `100` · Tests `70` · Sec `45` · Arch `25`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-d}
+### #80 `MiraMonVector` — MiraMon Vectors (.pol, .arc, .pnt) (**38.23 / 100**, Tier **D**)
+
+- **Docs:** [MiraMonVector on gdal.org](https://gdal.org/en/stable/drivers/vector/miramon.html) | **Archetype:** `legacy_vec` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `33` · SRS `23` · Store `23` · Cloud `20` · Interop `37` · GDAL `50` · Deps `100` · Tests `30` · Sec `45` · Arch `25`
+- **Settings (Dataset opts: `0`, Layer opts: `3`, Open opts: `3`):**
+  - **`General`:** Exposes 0 dataset creation, 3 layer creation, and 3 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Layer Creation Options (3):** `Version`, `DBFEncoding`, `CreationLanguage`
+- **Observed Open Options (3):** `Height`, `MultiRecordIndex`, `OpenLanguage`
+:::
+
+::: {.driver-card .tier-d}
+### #81 `JML` — OpenJUMP JML (**37.90 / 100**, Tier **D**)
+
+- **Docs:** [JML on gdal.org](https://gdal.org/en/stable/drivers/vector/jml.html) | **Archetype:** `legacy_vec` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `33` · SRS `33` · Store `23` · Cloud `20` · Interop `37` · GDAL `37` · Deps `100` · Tests `30` · Sec `45` · Arch `25`
+- **Settings (Dataset opts: `0`, Layer opts: `2`, Open opts: `0`):**
+  - **`General`:** Exposes 0 dataset creation, 2 layer creation, and 0 open option(s); prefer UTF-8, explicit CRS, and spatial indexing where supported. For new general-purpose datasets prefer GPKG, GeoParquet, FlatGeobuf, or PostGIS.
+- **Observed Layer Creation Options (2):** `CREATE_R_G_B_FIELD`, `CREATE_OGR_STYLE_FIELD`
+:::
+
+::: {.driver-card .tier-d}
+### #82 `GMT` — GMT ASCII Vectors (.gmt) (**36.57 / 100**, Tier **D**)
+
+- **Docs:** [GMT on gdal.org](https://gdal.org/en/stable/drivers/vector/gmt.html) | **Archetype:** `legacy_vec` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `33` · SRS `23` · Store `23` · Cloud `20` · Interop `37` · GDAL `33` · Deps `100` · Tests `30` · Sec `45` · Arch `25`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-d .no-src}
+### #83 `DGNv8` — Microstation DGN v8 (**36.31 / 100**, Tier **D**) **[NO-SOURCE-INSPECTION]**
+
+- **Docs:** [DGNv8 on gdal.org](https://gdal.org/en/stable/drivers/vector/dgnv8.html) | **Archetype:** `cad_prop` | **Built locally:** Optional / external SDK | **Dual-mode:** No
+- **License & Deps:** `proprietary_closed` (Proprietary Commercial (ODA)) — ODA Drawings SDK (Teigha), PROJ
+- **Lock-in risk:** Severe (paid ODA membership) | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`True`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `63` · SRS `50` · Store `40` · Cloud `14` · Interop `37` · GDAL `53` · Deps `27` · Tests `25` · Sec `20` · Arch `20`
+- **Settings (Dataset opts: `18`, Layer opts: `0`, Open opts: `0`):**
+  - **`Licensing Warning`:** Requires proprietary commercial ODA Drawings SDK (source NOT inspected).
+- **Observed Creation Options (18):** `SEED`, `COPY_SEED_FILE_COLOR_TABLE`, `COPY_SEED_FILE_MODEL`, `COPY_SEED_FILE_MODEL_CONTROL_ELEMENTS`, `APPLICATION`, `TITLE`, `SUBJECT`, `AUTHOR`, `KEYWORDS`, `TEMPLATE`, `COMMENTS`, `LAST_SAVED_BY`, `REVISION_NUMBER`, `CATEGORY`, `MANAGER`, `COMPANY`, `DESCRIPTION`, `DIM`
+:::
+
+::: {.driver-card .tier-d .no-src}
+### #84 `DWG` — AutoCAD DWG (**35.98 / 100**, Tier **D**) **[NO-SOURCE-INSPECTION]**
+
+- **Docs:** [DWG on gdal.org](https://gdal.org/en/stable/drivers/vector/dwg.html) | **Archetype:** `cad_prop` | **Built locally:** Optional / external SDK | **Dual-mode:** No
+- **License & Deps:** `proprietary_closed` (Proprietary Commercial (ODA)) — ODA Drawings SDK (Teigha), PROJ
+- **Lock-in risk:** Severe (paid ODA membership) | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `63` · SRS `50` · Store `40` · Cloud `14` · Interop `37` · GDAL `50` · Deps `27` · Tests `25` · Sec `20` · Arch `20`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`Licensing Warning`:** Requires proprietary commercial ODA Drawings SDK (source NOT inspected). Export to DXF or GPKG where feasible.
+:::
+
+::: {.driver-card .tier-d}
+### #85 `XLS` — MS Excel format (**35.86 / 100**, Tier **D**)
+
+- **Docs:** [XLS on gdal.org](https://gdal.org/en/stable/drivers/vector/xls.html) | **Archetype:** `spreadsheet` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `weak_copyleft` (MPL-1.1 / GPL-2.0+ / LGPL-2.1+) — FreeXL
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`True`, FastSpatialFilter=`False`, VSI=`False`
+- **Category Scores:** Model `37` · SRS `10` · Store `33` · Cloud `11` · Interop `57` · GDAL `37` · Deps `77` · Tests `30` · Sec `45` · Arch `20`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+::: {.driver-card .tier-d}
+### #86 `IDRISI` — Idrisi Vector (.vct) (**35.56 / 100**, Tier **D**)
+
+- **Docs:** [IDRISI on gdal.org](https://gdal.org/en/stable/drivers/vector/idrisi.html) | **Archetype:** `legacy_vec` | **Built locally:** Yes (local GDAL 3.13.2) | **Dual-mode:** No
+- **License & Deps:** `permissive` (MIT) — GDAL Built-in (No External Lib)
+- **Lock-in risk:** None | **gdal-autotest2:** 0 files, 0 LOC, 0 tests, 0 asserts, 0 fuzzer(s)
+- **Capabilities:** Create=`False`, Transactions=`False`, MultiLayer=`False`, FastSpatialFilter=`False`, VSI=`True`
+- **Category Scores:** Model `33` · SRS `23` · Store `23` · Cloud `17` · Interop `37` · GDAL `27` · Deps `100` · Tests `30` · Sec `45` · Arch `25`
+- **Settings (Dataset opts: `0`, Layer opts: `0`, Open opts: `0`):**
+  - **`General`:** No driver-specific creation/open options exposed; use standard ogr2ogr -t_srs/-nln/-makevalid flags when ingesting and convert to GPKG, GeoParquet, or PostGIS for long-term use.
+:::
+
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Document real-world `ogr2ogr` / `gdal vector` SQL, spatial-index, and encoding edge cases (e.g., UTF-8 vs Shapefile DBF codepages or GeoJSON RFC 7946 WGS 84 constraints) in `gdal/doc/source/drivers/vector/`.
+- Report missing cross-references in the official driver index (such as `MBTiles` dual raster+vector support tracked in `OSGeo/gdal#8014`).
+- Contribute minimal reproduction datasets for malformed WKT/GeoJSON/GML/FlatGeobuf edge cases (3D, M-values, curved arcs, antimeridian polygons).
+- Compare read/write throughput and spatial filter pruning across `GPKG`, `Parquet`, `FlatGeobuf`, and `OpenFileGDB` and publish reproducible user benchmarks.
+
+### Contribution Topics for Developers
+
+- Implement RFC 86 (`GetArrowStream`) columnar fast paths and `OGRLayer::IGetExtent()` / `ISetSpatialFilter()` (RFC 107) in high-volume vector drivers.
+- Add `OGRGeomCoordinatePrecision` (RFC 99) and coded field domain (`OGRFieldDomain`) round-tripping across vector drivers such as `GPKG`, `PostgreSQL`, and `OpenFileGDB`.
+- Harden text/XML vector drivers (`GML`, `KML`, `GPX`, `GeoJSON`) against exponential entity expansion, deep nesting, and huge coordinate lists via OSS-Fuzz targets.
+- Improve `OpenFileGDB` transaction rollback integrity (e.g., restoring `.atx` attribute indexes tracked in `OSGeo/gdal#15803`) and curved-geometry (`CircularString`, `CurvePolygon`) coverage.
+
+
+## References and Learning Resources
+
+### Primary Sources
+- [Official GDAL Vector Drivers Index](https://gdal.org/en/stable/drivers/vector/index.html)
+- [OGC GeoPackage Standard](https://www.geopackage.org/)
+- [GeoParquet Specification](https://geoparquet.org/)
+- [FlatGeobuf Specification](https://flatgeobuf.org/)
+
+### Wikipedia
+- [GeoPackage](https://en.wikipedia.org/wiki/GeoPackage)
+- [Shapefile](https://en.wikipedia.org/wiki/Shapefile)
+- [GeoJSON](https://en.wikipedia.org/wiki/GeoJSON)
+- [PostGIS](https://en.wikipedia.org/wiki/PostGIS)
+
+### YouTube Videos
+- [GeoPackage Vs GeoJSON Vs GeoParquet](https://www.youtube.com/watch?v=IATpGXaoemY)
+- [From Shapefiles to GeoParquet: The Geospatial Evolution](https://www.youtube.com/watch?v=wkTTU0LMIsk)
+- [GeoParquet vs. GPKG vs. SHP in QGIS](https://www.youtube.com/watch?v=iFzCClCFvzY)
+- [FOSS4GE 2025 | Spatial data Management in PostGIS](https://www.youtube.com/watch?v=iYV6W56NXfk)

@@ -1,0 +1,66 @@
+# Raster Deep Dive: Scientific, Domain, Service & Legacy Drivers {#sec-raster-scientific}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Advanced | **Perspectives:** User / Contributor | **Scope:** `HDF5`, `HDF4`, `GRIB`, `BAG`, IHO S-100, `NITF`, `PDS4`, `OGCAPI`, legacy GIS grids
+:::
+
+Beyond general-purpose imagery and cloud cubes, GDAL thrives because it speaks dozens of specialized scientific, hydrographic, defense, planetary, satellite, and legacy GIS formats. The golden engineering rule for almost every format in this chapter is simple: **ingest with GDAL's native reader, preserve domain metadata if mandated, and otherwise convert downstream storage to `COG`, `Zarr`, or `netCDF-4`.**
+
+## Scientific & Meteorological Containers
+
+- **`HDF5` (#11, 66.39, Tier B):** Powerful hierarchical N-D container supporting `DCAP_MULTIDIM_RASTER=YES`, chunking, and compression. However, raw HDF5 lacks standardized geospatial CRS conventions across tools — for *new* Earth science datasets, wrap HDF5 inside **`netCDF` (NC4/CF)** or choose **`Zarr`**.
+- **`HDF4` (#68, 50.61, Tier C):** Legacy backbone of MODIS/ASTER archives. `gdal-autotest2` shows substantial legacy surface (`hdf_eos/gdapi_test.cc` has 2 `LeakCheckDisabler` entries; `hdf4dataset_fuzz_test.cc` has 6 bug/crash mentions). Treat strictly as an **ingest-only** format.
+- **`GRIB` (#31, 60.88, Tier B):** WMO operational meteorology standard (GFS, ECMWF, HRRR). Read-only in GDAL; **heaviest raster test suite in `gdal-autotest2`** (23,604 LOC, 2 fuzzers), yet `g2clib` accounts for 7 `LeakCheckDisabler` entries and 11 bug mentions in `comunpack_test.cc`. Convert operationally ingested GRIB2 slices into **Zarr** (via Kerchunk/VirtualiZarr or ETL) or **COG** for web serving.
+
+## Hydrographic, Defense & Planetary Standards
+
+- **`BAG` (#25, 61.91, Tier B) & IHO S-100 (`S102`, `S104`, `S111`):** HDF5-based hydrographic standards for bathymetry + uncertainty (`BAG`, `S102`), water levels (`S104`), and surface currents (`S111`). `S102`/`S104`/`S111` carry strong international standards momentum (IHO S-100) and native `DCAP_MULTIDIM_RASTER=YES`.
+- **`NITF` (#15, 64.31, Tier B):** Mandatory defense/ISR container with RPCs, TRE metadata, and embedded JPEG/JP2. Complex legacy specification — avoid outside defense/NGA pipelines.
+- **`PDS4` (#17, 63.4, Tier B), `ISIS3` (#23, 62.0, Tier B), `FITS`:** Gold-standard archival formats for NASA/ESA planetary science and astronomy. Keep native archives intact for provenance; pair with `COG`/`Zarr` copies for fast browser/GIS inspection.
+
+## Remote Services & Cloud APIs
+
+- **`OGCAPI` (#20, 62.8, Tier B), `WMTS`, `WMS`, `WCS`:** Excellent for *consuming* third-party basemaps and authoritative agency layers with local HTTP caching. When **you** own the data, serving static **`COG`** or **`Zarr`** files from object storage is almost always cheaper, simpler, and faster than running a WMS/WCS server.
+
+## Databases & Desktop Legacy GIS
+
+- **`PostGISRaster` (#21, 62.5, Tier B):** Useful when you *must* run spatial raster-vector SQL joins inside PostgreSQL. Otherwise, store rasters in object-storage **`COG`** files (using out-db pointers via `raster2pgsql -R`) instead of bloating PostgreSQL WAL and backups!
+- **`OpenFileGDB` (#14, 64.83, Tier B):** MIT-licensed clean-room driver reading Esri File Geodatabases without Esri's closed SDK.
+- **`GeoRaster` (#62, 52.71, Tier C):** Requires proprietary Oracle Instant Client (**NO source inspection**).
+- **`HFA` (#53, 56.67, Tier C) & `ENVI` (#57, 55.14, Tier C):** Classic ERDAS Imagine (`.img`/`.ige`) and hyperspectral `.hdr`+binary workhorses. Still common in legacy labs, yet lacking modern ZSTD/LERC/cloud layouts — migrate active stores to `GTiff`/`COG`.
+- **ASCII Grids (`AAIGrid` #106, 42.39, D; `XYZ`):** Massive text bloat, fragile precision/CRS, zero tiling or overviews. Use only for tiny pedagogical handouts or legacy tool compatibility!
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Report missing GRIB2 parameter tables, CF-convention coordinate mappings, or IHO S-100 (`S102`/`S104`/`S111`) metadata fields with minimal sample headers.
+- Document reproducible workflows for converting operational `GRIB2` and `HDF4`/`HDF5` products into cloud-native `Zarr` or `COG` without dropping time/vertical axes.
+- Test planetary (`PDS4`, `ISIS3`) and astronomical (`FITS`) CRS interoperability with PROJ 9.x `IAU` definitions and file upstream documentation updates.
+
+### Contribution Topics for Developers
+
+- Expand `GDALGroup` / `GDALMDArray` multidimensional API coverage (`DCAP_MULTIDIM_RASTER`) in scientific drivers such as `HDF5`, `netCDF`, `GRIB`, and `S102`.
+- Fix memory leaks and undefined shifts in `frmts/grib/degrib/` and `frmts/hdf4/` surfaced by OSS-Fuzz and `gdal-autotest2`.
+- Improve `OGCAPI` / `WMS` / `WMTS` retry, HTTP/2, and bearer-token handling in `VSICurl` and remote raster drivers.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL GRIB Driver Documentation](https://gdal.org/en/stable/drivers/raster/grib.html)
+- [GDAL netCDF Driver Documentation](https://gdal.org/en/stable/drivers/raster/netcdf.html)
+- [GDAL BAG Driver Documentation](https://gdal.org/en/stable/drivers/raster/bag.html)
+- [GDAL NITF Driver Documentation](https://gdal.org/en/stable/drivers/raster/nitf.html)
+- [CF Metadata Conventions](https://cfconventions.org/)
+
+### Wikipedia
+- [GRIB](https://en.wikipedia.org/wiki/GRIB)
+- [Hierarchical Data Format](https://en.wikipedia.org/wiki/Hierarchical_Data_Format)
+- [NITF](https://en.wikipedia.org/wiki/National_Imagery_Transmission_Format)
+- [FITS](https://en.wikipedia.org/wiki/FITS)
+
+### YouTube Videos
+- [Deep Dive into special formats: NetCDF & GRIB Metadata Analysis](https://www.youtube.com/watch?v=yZuYbMcq42M)
+- [Accessing NetCDF and GRIB file collections as cloud-native virtual Zarr datasets](https://www.youtube.com/watch?v=cHYQuufXkP8)
+- [Viewing NetCDF regional climate modelling datasets in GIS](https://www.youtube.com/watch?v=1q3BT4tY2Io)
+- [Combining Zarr, HDF5, and TIFF into a single file - Mark Kittisopikul](https://www.youtube.com/watch?v=XPNTKJ8qZAQ)

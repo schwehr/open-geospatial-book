@@ -1,0 +1,460 @@
+{
+  "note": "All YouTube URLs come verbatim from verified search_web(search_type='video') results in this session; further verified via oEmbed HTTP 200 in scripts/verify_book.py.",
+  "videos": {
+    "cog_validate": {
+      "url": "https://www.youtube.com/watch?v=rJ_8na1JY1o",
+      "title": "Validating Cloud-Optimized GeoTIFFs (COGs) - Mastering GDAL Tools",
+      "topic": "raster_cog"
+    },
+    "gdal_overviews": {
+      "url": "https://www.youtube.com/watch?v=32rmSG0PCDo",
+      "title": "Mastering GDAL Tools - Creating Overviews",
+      "topic": "raster_cog"
+    },
+    "cog_write": {
+      "url": "https://www.youtube.com/watch?v=vHrT9pKmQgQ",
+      "title": "Writing Cloud Optimized GeoTIFFs (COGs) - Mastering GDAL Tools",
+      "topic": "raster_cog"
+    },
+    "gdal_intro": {
+      "url": "https://www.youtube.com/watch?v=72WVyc8Jtz4",
+      "title": "Introduction and Course Overview - Mastering GDAL Tools",
+      "topic": "gdal_general"
+    },
+    "gdal_convert": {
+      "url": "https://www.youtube.com/watch?v=_lhh9HWIHtA",
+      "title": "How to use GDAL to convert geospatial raster data and other tips",
+      "topic": "raster_general"
+    },
+    "cog_viz": {
+      "url": "https://www.youtube.com/watch?v=Kvj4QroK6Pk",
+      "title": "Visualizing Cloud Optimized GeoTIFF (COG)",
+      "topic": "raster_cog"
+    },
+    "gpkg_geojson_geoparquet": {
+      "url": "https://www.youtube.com/watch?v=IATpGXaoemY",
+      "title": "GeoPackage Vs GeoJSON Vs GeoParquet",
+      "topic": "vector_compare"
+    },
+    "shp_to_geoparquet": {
+      "url": "https://www.youtube.com/watch?v=wkTTU0LMIsk",
+      "title": "From Shapefiles to GeoParquet: The Geospatial Evolution",
+      "topic": "vector_compare"
+    },
+    "geoparquet_gpkg_shp_qgis": {
+      "url": "https://www.youtube.com/watch?v=iFzCClCFvzY",
+      "title": "GeoParquet vs. GPKG vs. SHP in QGIS",
+      "topic": "vector_compare"
+    },
+    "virtual_zarr": {
+      "url": "https://www.youtube.com/watch?v=t8PhOLIS53w",
+      "title": "Building Truly Cloud-Native Raster Workflows \u2013 Siddharth Chaudhary",
+      "topic": "scientific_zarr"
+    },
+    "netcdf_as_zarr": {
+      "url": "https://www.youtube.com/watch?v=JmSkNon4KNk",
+      "title": "Reading NetCDF as Zarr",
+      "topic": "scientific_zarr"
+    },
+    "zarr_pangeo": {
+      "url": "https://www.youtube.com/watch?v=np_p4JBAIYI",
+      "title": "Zarr: An open, scalable solution for big NetCDF/HDF data on the Cloud",
+      "topic": "scientific_zarr"
+    },
+    "zarr_hdf5_tiff": {
+      "url": "https://www.youtube.com/watch?v=XPNTKJ8qZAQ",
+      "title": "Combining Zarr, HDF5, and TIFF into a single file - Mark Kittisopikul",
+      "topic": "scientific_zarr"
+    },
+    "zarr_overview": {
+      "url": "https://www.youtube.com/watch?v=KiiKvXzhyMs",
+      "title": "Overview: Zarr - A Cloud Native ND Array Format",
+      "topic": "scientific_zarr"
+    },
+    "zarr_icechunk_cng2025": {
+      "url": "https://www.youtube.com/watch?v=DSxmCWfobqQ",
+      "title": "[CNG 2025] Zarr, Icechunk & Xarray for Cloud-Native Geospatial Data",
+      "topic": "scientific_zarr"
+    },
+    "mvt_pg_tileserv": {
+      "url": "https://www.youtube.com/watch?v=drO_KMe7bQo",
+      "title": "Vector Tiles (MVT) with pg_tileserv, PostGIS, Leaflet and Python Flask",
+      "topic": "web_tiles"
+    },
+    "pmtiles_buildings": {
+      "url": "https://www.youtube.com/watch?v=hDAH7Yn6Blg",
+      "title": "Visualizing PMTiles of Global Building Datasets with Leafmap and MapLibre",
+      "topic": "web_tiles"
+    },
+    "switching_pmtiles": {
+      "url": "https://www.youtube.com/watch?v=rs7kdZOsCxQ",
+      "title": "Switching to PMTiles - Indraneel Purohit",
+      "topic": "web_tiles"
+    },
+    "tiles_wms_pmtiles": {
+      "url": "https://www.youtube.com/watch?v=O1ECUsfCtjI",
+      "title": "Vector Tiles, WMS or PMTiles? Choosing How to Serve Your Map",
+      "topic": "web_tiles"
+    },
+    "mvt_non_ui": {
+      "url": "https://www.youtube.com/watch?v=CBhFyqHEkJk",
+      "title": "MVT Tiles and Autonomous Driving, and other non-UI usage",
+      "topic": "web_tiles"
+    },
+    "protomaps_pmtiles": {
+      "url": "https://www.youtube.com/watch?v=zpQMLLDAowM",
+      "title": "Serverless Planet-scale Geospatial with Protomaps and PMTiles",
+      "topic": "web_tiles"
+    },
+    "jxl_jp2_jpeg": {
+      "url": "https://www.youtube.com/watch?v=OsoeOtt-7I0",
+      "title": "JPEG XL vs JPEG 2000 vs JPEG: Full Comparison",
+      "topic": "wavelet_codecs"
+    },
+    "jp2_fosdem2020": {
+      "url": "https://www.youtube.com/watch?v=UGXeRx0Tic4",
+      "title": "The Rise and Fall and Rise of JPEG2000 | FOSDEM 2020",
+      "topic": "wavelet_codecs"
+    },
+    "postgis_foss4ge2025": {
+      "url": "https://www.youtube.com/watch?v=iYV6W56NXfk",
+      "title": "FOSS4GE 2025 | Spatial data Management in PostGIS",
+      "topic": "databases"
+    },
+    "postgis_paul_ramsey": {
+      "url": "https://www.youtube.com/watch?v=g4DgAVCmiDE",
+      "title": "PostGIS Introduction presented by Paul Ramsey at STL PostGIS Day",
+      "topic": "databases"
+    },
+    "postgis_spatial_sql": {
+      "url": "https://www.youtube.com/watch?v=EbVzhq21Wr8",
+      "title": "Learn the FOSS4G Stack: Spatial SQL with PostgreSQL/PostGIS",
+      "topic": "databases"
+    },
+    "postgis_intro_series": {
+      "url": "https://www.youtube.com/watch?v=6sT7OjKyjhA",
+      "title": "Spatial Databases, and PostGIS",
+      "topic": "databases"
+    },
+    "postgis_enterprise": {
+      "url": "https://www.youtube.com/watch?v=FFbPMJ1Ch0k",
+      "title": "FOSS4G Stack: Enterprise GIS with PostgreSQL/PostGIS",
+      "topic": "databases"
+    },
+    "cloud_formats_foss4g": {
+      "url": "https://www.youtube.com/watch?v=hnWkbMBdhyg",
+      "title": "FOSS4G - Cloud optimized formats for rasters and vectors explained",
+      "topic": "cloud_general"
+    },
+    "gdal_new_cli": {
+      "url": "https://www.youtube.com/watch?v=caprt4axc1U",
+      "title": "2025 FOSS4G NA | GDAL's New CLI - Dan Baston",
+      "topic": "gdal_general"
+    },
+    "state_of_gdal_2025": {
+      "url": "https://www.youtube.com/watch?v=InAo7kGhfYo",
+      "title": "FOSS4GE 2025 | State of GDAL: what's new in 3.10 and 3.11?",
+      "topic": "gdal_general"
+    },
+    "gis_formats_good_practice": {
+      "url": "https://www.youtube.com/watch?v=kggwFZHXCl4",
+      "title": "GIS File Formats and Good Practice - Hans van der Kwast",
+      "topic": "gis_general"
+    },
+    "convert_esri_gdb": {
+      "url": "https://www.youtube.com/watch?v=4WMKTIx9ln4",
+      "title": "Geodatabase workflows, Pt 2: Converting from Esri .gdb",
+      "topic": "proprietary_gdb"
+    },
+    "arcgis_gdb_types": {
+      "url": "https://www.youtube.com/watch?v=Lu8E2_kjto8",
+      "title": "Geodatabases in ArcGIS | File GDB vs Personal GDB vs Enterprise GDB",
+      "topic": "proprietary_gdb"
+    },
+    "duckdb_arrow_future": {
+      "url": "https://www.youtube.com/watch?v=qngRL-ozCCw",
+      "title": "DuckDB, Apache Arrow, & the Future of Data Engineering",
+      "topic": "columnar_arrow"
+    },
+    "duckdb_spatial_forrest": {
+      "url": "https://www.youtube.com/watch?v=roXhkcs0Cug",
+      "title": "Spatial data management with DuckDB",
+      "topic": "columnar_arrow"
+    },
+    "duckdb_geospatial_series": {
+      "url": "https://www.youtube.com/watch?v=A4TOAdsXsEs",
+      "title": "New Tutorial Series: DuckDB for Geospatial",
+      "topic": "columnar_arrow"
+    },
+    "duckdb_geoparquet_buildings": {
+      "url": "https://www.youtube.com/watch?v=gDvDo0oNtmw",
+      "title": "Query global buildings using DuckDB, GeoParquet, and Source Cooperative",
+      "topic": "columnar_arrow"
+    },
+    "arrow_parquet_duckdb_user2025": {
+      "url": "https://www.youtube.com/watch?v=PtQOcn_Toaw",
+      "title": "Scaling Up Data Workflows with Arrow, Parquet, and DuckDB",
+      "topic": "columnar_arrow"
+    },
+    "geo_arrow_rstudio2022": {
+      "url": "https://www.youtube.com/watch?v=kTtRr4kUJro",
+      "title": "Accelerating geospatial computing using Apache Arrow | RStudio (2022)",
+      "topic": "columnar_arrow"
+    },
+    "oss_licenses_11min": {
+      "url": "https://www.youtube.com/watch?v=SX1VtT2rKs8",
+      "title": "Every Open Source License Explained in 11 Minutes (MIT, GPL, Apache, AGPL)",
+      "topic": "licensing"
+    },
+    "oss_licenses_5min": {
+      "url": "https://www.youtube.com/watch?v=MjN-mufsNbQ",
+      "title": "Open-Source License Explained in 5 minutes",
+      "topic": "licensing"
+    },
+    "oss_licenses_legal": {
+      "url": "https://www.youtube.com/watch?v=MnNi7v2kV9I",
+      "title": "How to Avoid Legal Battles using Open Source Code",
+      "topic": "licensing"
+    },
+    "oss_fuzz_sdlc": {
+      "url": "https://www.youtube.com/watch?v=eg7SiXr31Qk",
+      "title": "Making Fuzzing Part of Your Software Development Lifecycle",
+      "topic": "security_fuzzing"
+    },
+    "intro_fuzzing": {
+      "url": "https://www.youtube.com/watch?v=-hc6LGA46Bg",
+      "title": "Introduction to Fuzzing",
+      "topic": "security_fuzzing"
+    },
+    "oss_fuzz_guide": {
+      "url": "https://www.youtube.com/watch?v=OBxCDsJ-0aM",
+      "title": "A Guide to Fuzz Testing for Open Source Projects",
+      "topic": "security_fuzzing"
+    },
+    "short_intro_oss_fuzz": {
+      "url": "https://www.youtube.com/watch?v=SmH3Ys_k8vA",
+      "title": "Short Intro to OSS-Fuzz | How to Find and Fix Bugs in Open-Source at Scale",
+      "topic": "security_fuzzing"
+    },
+    "netcdf_grib_metadata": {
+      "url": "https://www.youtube.com/watch?v=yZuYbMcq42M",
+      "title": "Deep Dive into special formats: NetCDF & GRIB Metadata Analysis",
+      "topic": "scientific_climate"
+    },
+    "kerchunk_netcdf_grib": {
+      "url": "https://www.youtube.com/watch?v=cHYQuufXkP8",
+      "title": "Accessing NetCDF and GRIB file collections as cloud-native virtual Zarr datasets",
+      "topic": "scientific_climate"
+    },
+    "netcdf_gis_climate": {
+      "url": "https://www.youtube.com/watch?v=1q3BT4tY2Io",
+      "title": "Viewing NetCDF regional climate modelling datasets in GIS",
+      "topic": "scientific_climate"
+    },
+    "stop_using_files_gis": {
+      "url": "https://www.youtube.com/watch?v=2Lg1zP06e9k",
+      "title": "Stop Using Files for GIS. Build This Instead.",
+      "topic": "gis_modern"
+    },
+    "proj_intro_crs_2023": {
+      "url": "https://www.youtube.com/watch?v=4OOGVIajt9Y",
+      "title": "2023 | Introduction to Coordinate Systems - Javier Jimenez Shaw",
+      "topic": "proj"
+    },
+    "proj_vertical_crs_2024": {
+      "url": "https://www.youtube.com/watch?v=tELPb9G64zU",
+      "title": "FOSS4GE 2024 | Introduction to Vertical Coordinate Systems",
+      "topic": "proj"
+    },
+    "proj_site_calibration": {
+      "url": "https://www.youtube.com/watch?v=dvHB-oFR0kQ",
+      "title": "2023 | Site Calibration with PROJ and WKT2 - Javier Jimenez Shaw",
+      "topic": "proj"
+    },
+    "epsg_io_foss4g2016": {
+      "url": "https://www.youtube.com/watch?v=VCZQfDl5ejY",
+      "title": "FOSS4G 2016: Coordinate systems and map projections with EPSG.io",
+      "topic": "proj"
+    },
+    "crs_geodetic_transform": {
+      "url": "https://www.youtube.com/watch?v=E-fdbXd606s",
+      "title": "Coordinate Reference System Explained: Coordinate Reference Systems And Geodetic Transformation",
+      "topic": "geodesy"
+    },
+    "datum_vertical_shifts": {
+      "url": "https://www.youtube.com/watch?v=Fh0EeB8rjys",
+      "title": "What You Should Know About Geographic (Datum) and Vertical Transformations",
+      "topic": "geodesy"
+    },
+    "geoid_datum_jargon": {
+      "url": "https://www.youtube.com/watch?v=Z41Dt7_R180",
+      "title": "Coordinate System Jargon: geoid, datum, projection",
+      "topic": "geodesy"
+    },
+    "intro_geodetic_datums": {
+      "url": "https://www.youtube.com/watch?v=Bx4RLXRWpgA",
+      "title": "Introduction to Geodetic Datums",
+      "topic": "geodesy"
+    },
+    "ellipsoid_geoid_proj": {
+      "url": "https://www.youtube.com/watch?v=BSb43usc1pE",
+      "title": "Ellipsoid, Geoid and Map Projections",
+      "topic": "geodesy"
+    },
+    "pyproj_transform": {
+      "url": "https://www.youtube.com/watch?v=wIWzjMiYjeY",
+      "title": "Transform Coordinates between Different Reference Systems using Python Pyproj Library | WGS84 | EPSG",
+      "topic": "proj"
+    },
+    "postgis_solving_foss4g": {
+      "url": "https://www.youtube.com/watch?v=MALBdg_BwOA",
+      "title": "FOSS4G - Solving Spatial Problems with PostGIS",
+      "topic": "geos"
+    },
+    "postgis_topology_2022": {
+      "url": "https://www.youtube.com/watch?v=SbSs09ZPsLA",
+      "title": "FOSS4G 2022 | Postgis Topology to secure data integrity, simple API and clean up messy simple\u2026",
+      "topic": "geos"
+    },
+    "postgis_topology_vs_sf": {
+      "url": "https://www.youtube.com/watch?v=4mMss3FuG2A",
+      "title": "2023 | More correct maps/data with Postgis Topology rather then Simple Feature - Lars Opsahl",
+      "topic": "geos"
+    },
+    "postgis_topology_strengths": {
+      "url": "https://www.youtube.com/watch?v=ITPwFyk94Gk",
+      "title": "PostGIS Topology: Strengths And Weaknesses",
+      "topic": "geos"
+    },
+    "qgis_topological_consistency": {
+      "url": "https://www.youtube.com/watch?v=RwIBEi68sd0",
+      "title": "FOSS4GE 2024 | Maintaining topological consistency of simple features with QGIS tools & PostGIS ...",
+      "topic": "geos"
+    },
+    "shapely_top10_osm": {
+      "url": "https://www.youtube.com/watch?v=OutYkbfLQ38",
+      "title": "Top 10 Shapely Operations in Python (with Real OpenStreetMap Data)",
+      "topic": "geos"
+    },
+    "fiona_shapely_day1": {
+      "url": "https://www.youtube.com/watch?v=lWv9iNuMnKg",
+      "title": "Working with shapefiles in Python | Introduction to Fiona and Shapely (Day 1)",
+      "topic": "geos"
+    },
+    "voronoi_diagrams": {
+      "url": "https://www.youtube.com/watch?v=g66IWBuRpdM",
+      "title": "Voronoi diagrams (Delaunay triangulations and Voronoi diagrams, part 1)",
+      "topic": "compgeom"
+    },
+    "delaunay_triangulations": {
+      "url": "https://www.youtube.com/watch?v=1TUUevxkvp4",
+      "title": "Delaunay triangulations (Delaunay triangulations and Voronoi diagrams, part 2)",
+      "topic": "compgeom"
+    },
+    "voronoi_lecture07": {
+      "url": "https://www.youtube.com/watch?v=Pn19deUBsM8",
+      "title": "Voronoi Diagram (1/5) | Computational Geometry - Lecture 07",
+      "topic": "compgeom"
+    },
+    "rtree_quadtree_indexing": {
+      "url": "https://www.youtube.com/watch?v=MFvLeoA4KDs",
+      "title": "Spatial, high dimensional, temporal data indexing and querying",
+      "topic": "compgeom"
+    },
+    "ieee754_rep_arith": {
+      "url": "https://www.youtube.com/watch?v=KWojD9Z_trU",
+      "title": "IEEE 754 Floating Point Representations and Arithmetic",
+      "topic": "math"
+    },
+    "ieee754_standard": {
+      "url": "https://www.youtube.com/watch?v=e_J9lXnU_vs",
+      "title": "Floating Point Numbers: IEEE 754 Standard | Single Precision and Double Precision Format",
+      "topic": "math"
+    },
+    "ieee754_intro": {
+      "url": "https://www.youtube.com/watch?v=owtK58XiPGo",
+      "title": "IEEE 754: Introduction to Floating Point Format",
+      "topic": "math"
+    },
+    "lanczos_resampling": {
+      "url": "https://www.youtube.com/watch?v=62nPlSZszOg",
+      "title": "Lanczos Resampling Digital Signal Image Processing - Aditya Mittal - AcmeTutor - Sinc function",
+      "topic": "signal"
+    },
+    "nyquist_aliasing": {
+      "url": "https://www.youtube.com/watch?v=jq78fsNLcQY",
+      "title": "Medical Signals #007 - Aliasing in Signal Processing: Nyquist Theorem & Sampling Explained",
+      "topic": "signal"
+    },
+    "state_of_gdal_2024": {
+      "url": "https://www.youtube.com/watch?v=d0S2ooogwMM",
+      "title": "FOSS4GE 2024 | State of GDAL: what's new in 3.8 and 3.9?",
+      "topic": "gdal_core"
+    },
+    "gdal_opendrive_driver": {
+      "url": "https://www.youtube.com/watch?v=BSfS39e-ryQ",
+      "title": "FOSS4GE 2024 | Improving interoperability between OpenDRIVE HD map data and GIS using GDAL",
+      "topic": "gdal_core"
+    },
+    "ogr2ogr_mastering": {
+      "url": "https://www.youtube.com/watch?v=kv4EA8Se31Q",
+      "title": "Writing a command using ogr2ogr - Mastering GDAL Tools",
+      "topic": "gdal_core"
+    },
+    "ogr2ogr_intro": {
+      "url": "https://www.youtube.com/watch?v=bgCg1ASwO38",
+      "title": "OGR2OGR Introduction | GDAL/OGR Tutorials",
+      "topic": "gdal_core"
+    },
+    "ogr2ogr_convert": {
+      "url": "https://www.youtube.com/watch?v=qFJ7nZ246yM",
+      "title": "Spatial File Format conversion using OGR2OGR | GDAL/OGR Tutorial",
+      "topic": "gdal_core"
+    },
+    "cmake_modern_tutorial": {
+      "url": "https://www.youtube.com/watch?v=TFJXbhXlEbw",
+      "title": "C++ Build Systems: Modern Tools & CMake Tutorial for Beginners",
+      "topic": "packaging"
+    },
+    "cmake_shared_libs": {
+      "url": "https://www.youtube.com/watch?v=Dn5o1eyZXI4",
+      "title": "Shared Libraries with Cmake | Episode 7",
+      "topic": "packaging"
+    },
+    "cmake_so_tutorial": {
+      "url": "https://www.youtube.com/watch?v=6ymxzFzlits",
+      "title": "C++ Shared Library (.so) with CMake | Hands-On Tutorial for Beginners | Smitesh Tamboli",
+      "topic": "packaging"
+    },
+    "conda_forge_publish": {
+      "url": "https://www.youtube.com/watch?v=NNWhz7pqwCw",
+      "title": "GeoSoft Lesson 24 - Publishing Python Packages on conda-forge",
+      "topic": "packaging"
+    },
+    "conda_forge_recipe": {
+      "url": "https://www.youtube.com/watch?v=CJWP8BWQiYo",
+      "title": "Geographic Software Design | Week 13: Create a conda-forge recipe for a Python package",
+      "topic": "packaging"
+    },
+    "conda_forge_update": {
+      "url": "https://www.youtube.com/watch?v=yVFDdI-0E1M",
+      "title": "GeoSoft Lesson 25 - Updating a Python Package on conda-forge",
+      "topic": "packaging"
+    },
+    "digital_sovereignty_geo": {
+      "url": "https://www.youtube.com/watch?v=0u6tPM-USHY",
+      "title": "Digital Sovereignty and Open Source Software for Geo",
+      "topic": "ecosystem"
+    },
+    "python_geospatial_101": {
+      "url": "https://www.youtube.com/watch?v=yHE28vep6EQ",
+      "title": "FOSS4G - Geospatial analysis using python 101",
+      "topic": "ecosystem"
+    },
+    "open_gis_work_for_us": {
+      "url": "https://www.youtube.com/watch?v=8AdNEuXy3rs",
+      "title": "FOSS4G 2025 | Moving from Science to Product: Making Open GIS Software Work for Us",
+      "topic": "ecosystem"
+    }
+  }
+}

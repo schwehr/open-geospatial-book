@@ -1,0 +1,146 @@
+# GEOS Maintainer Guide: JTS Sync, ABI Stability & Releases {#sec-geos-maintainer}
+
+::: {.chapter-meta}
+**Level:** Advanced to Expert | **Perspectives:** Maintainer | **Scope:** PSC governance, LGPL-2.1-or-later compliance, JTS-to-GEOS sync vs. C++-first features, C vs. C++ ABI versioning, `Version.txt`, `HOWTO_RELEASE`, OSS-Fuzz, floating-point determinism, and downstream coordination
+:::
+
+Maintaining GEOS sits at the intersection of computational geometry, C++ systems engineering, and supply-chain stewardship. Because PostGIS, GDAL/OGR, QGIS, Shapely, and R's `sf` all dynamically load GEOS at runtime, a single ABI slip, compiler FMA regression, or subtle semantic shift propagates across millions of geospatial deployments. This chapter inspects GEOS's governance, `Version.txt` and `CMakeLists.txt` ABI machinery, fuzzing harnesses, floating-point determinism guards, and `HOWTO_RELEASE` procedures.
+
+## PSC Governance, RFCs & `LGPL-2.1-or-later` Licensing [Advanced]
+
+GEOS is an official OSGeo project governed by a **Project Steering Committee (PSC)** defined in GEOS RFC 1 (`web/content/project/psc.md`, `web/content/project/rfcs/rfc01.md`):
+
+- **Decision model:** Major architectural shifts, build-system migrations, and lifecycle policies pass through documented Request for Comments (`rfc01`--`rfc11`) voted on by the PSC (e.g., RFC 3 for the thread-safe `_r` C API, RFC 7 for CMake, RFC 10 for moving to GitHub, and RFC 11 for Version & EOL policy).
+- **Committer discipline (`rfc02`):** Committers verify license provenance and code style before merging, ensuring every contribution is compatible with GEOS's license.
+- **Release & EOL policy (`rfc11`):** Minor releases (`3.x.0`) ship roughly every 1--2 years on dedicated release branches (`3.13`, `3.14`, `3.15`). Micro patch releases (`3.x.y`) receive bug, security, and non-disruptive performance fixes for 3--5 years before reaching End-of-Life.
+
+Unlike `OSGeo/PROJ` and `OSGeo/gdal` (which are **MIT/X** licensed), GEOS is licensed under **`LGPL-2.1-or-later`** (`COPYING` and standard source file headers: *"GNU Lesser General Public Licence as published by the Free Software Foundation"*). That distinction carries real maintenance and packaging obligations:
+
+1. **Dynamic linking (`libgeos_c.so.1`):** Proprietary or permissively licensed applications (as well as GPL/MIT ecosystems) may link dynamically against shared `libgeos_c` without placing their own application source under LGPL, provided end users can replace/relink the GEOS shared library.
+2. **Static linking caveats:** If an organization statically links `libgeos.a` + `libgeos_c.a` into a closed-source binary (or ships bundled binaries), LGPL-2.1 Section 6 requires supplying object files or relinkable artifacts so users can substitute a modified GEOS build -- one reason Python wheels (`shapely`), conda-forge, and Linux distributions overwhelmingly ship shared libraries (`BUILD_SHARED_LIBS=ON`) or provide full source recipes.
+3. **Code relicensing care:** Whenever GEOS imports external C/C++ algorithms (such as `librttopo`'s `MakeValid` in `include/geos/operation/valid/MakeValid.h`), maintainers must verify explicit copyright-holder permission to relicense from GPL to LGPL-2.1-or-later.
+
+## JTS Synchronization vs. C++-Only Innovations [Advanced]
+
+`Version.txt` pins the upstream Java baseline explicitly via `JTS_PORT=1.20.0` (exposed at compile time as `GEOS_JTS_PORT` in `capi/geos_c.h.in`). Historically, GEOS followed a strict "JTS-first" rule (`DEVELOPER-NOTES.md`): prototype in memory-managed Java with visual test tooling, port to C++ while keeping class/method names intact (`Last Port:` file headers), and cross-port XMLTester regression cases.
+
+Modern GEOS balances that synchronization discipline with pragmatic C++-native evolution:
+
+- **Synchronized JTS ports:** `OverlayNG`, `RelateNG` (`JTS PR #1052`, ported in GEOS 3.13), `CoverageValidator` / `CoverageUnion` / `CoverageSimplifier` / `CoverageCleaner`, `GeometryFixer`, `ConcaveHull`, and `ConstrainedDelaunayTriangulator` mirror JTS algorithms directly so bug fixes travel smoothly in both directions.
+- **C++-specific architectures & innovations:**
+  - **`TemplateSTRtree` (`include/geos/index/strtree/TemplateSTRtree.h`):** Replaces JTS's object-oriented virtual `STRtree` (and JTS's `HPRtree` referenced in `EdgeSetIntersector.h`) with a cache-dense template flat vector tree (`TemplateSTRNode`) avoiding per-node heap allocations, paired with `geos::shape::fractal::HilbertEncoder`.
+  - **`geos::operation::grid::GridIntersection` (`GEOSGridIntersectionFractions`, GEOS 3.14):** Originally developed in C++ (`exactextract` by ISciences) to compute exact polygon-to-raster cell coverage fractions and line lengths per pixel without JTS parentage.
+  - **Curved geometries & `GeometrySplitter` (GEOS 3.13--3.15):** Native `CircularString`, `CompoundCurve`, `CurvePolygon`, `BoundaryOp`, `DistanceOp`, `OverlayNG`, `Polygonizer`, `GEOSLineToCurve`, `GEOSCurveToLine`, and `GEOSSplit` implemented directly in C++ to satisfy PostGIS and QGIS SQL/MM curve requirements.
+  - **Zero-allocation memory idioms:** Stack objects, `std::unique_ptr<>` transfer semantics, `std::deque<>` arenas (`EdgeGraph`), and `ryu` fast floating-point formatting (`target_link_libraries(geos ... PRIVATE $<BUILD_INTERFACE:ryu>)` in `CMakeLists.txt`).
+
+## Strict C ABI Stability vs. C++ ABI Breaks [Expert]
+
+GEOS exposes **two** shared libraries in `CMakeLists.txt` (lines 389--460), and their versioning rules could not be more different:
+
+| Property | C API Library (`geos_c`) | C++ Core Library (`geos`) |
+|---|---|---|
+| Shared library SONAME | `libgeos_c.so.1` (`SOVERSION = CAPI_VERSION_MAJOR`) | `libgeos.so.3.16.0` (`SOVERSION = GEOS_VERSION_NOPATCH`) |
+| Version source | `CAPI_INTERFACE_CURRENT/REVISION/AGE` in `Version.txt` | `GEOS_VERSION_MAJOR.MINOR.PATCH` in `Version.txt` |
+| ABI stability promise | **Strict forward compatibility** across all 3.x releases | **None** -- breaks every minor release (`3.14` $\rightarrow$ `3.15` $\rightarrow$ `3.16`) |
+| Guard macro | `GEOS_USE_ONLY_R_API` (opt-in strict `_r` C header) | `USE_UNSTABLE_GEOS_CPP_API` (required to silence warning) |
+| Recommended clients | PostGIS, GDAL, Shapely, `sf`, all packaged binaries | Internal tools (`geosop`, `test_geos_unit`) & pinned static builds |
+
+Inspecting `Version.txt` and `CMakeLists.txt` shows the exact libtool-style arithmetic GEOS uses for `geos_c`:
+
+```ini
+# From Version.txt (3.16.0dev)
+GEOS_VERSION_MAJOR=3
+GEOS_VERSION_MINOR=16
+GEOS_VERSION_PATCH=0
+CAPI_INTERFACE_CURRENT=24
+CAPI_INTERFACE_REVISION=0
+CAPI_INTERFACE_AGE=23
+```
+
+In `CMakeLists.txt` (lines 51--56):
+
+```cmake
+math(EXPR _version_capi_major "${_version_capi_current} - ${_version_capi_age}")
+set(CAPI_VERSION_MAJOR ${_version_capi_major})   # 24 - 23 = 1
+set(CAPI_VERSION_MINOR ${_version_capi_age})     # 23
+set(CAPI_VERSION_PATCH ${_version_capi_revision})# 0
+set(CAPI_VERSION "${_version_capi_major}.${_version_capi_age}.${_version_capi_revision}") # 1.23.0
+```
+
+Because `CURRENT - AGE == 1`, `libgeos_c.so.1` keeps **`SOVERSION 1`** intact across more than two decades of GEOS 3.x releases! Every time maintainers add new `_r` functions without removing or altering existing C signatures, they increment both `CURRENT` and `AGE` by 1 and reset `REVISION` to 0 (`HOWTO_RELEASE` Step 9). On a stable patch branch where no C API functions are added, they bump only `CAPI_INTERFACE_REVISION`. Deleting a C symbol or changing an existing `struct`/signature would break `CURRENT - AGE == 1` (`SOVERSION 2`) and is strictly forbidden.
+
+Meanwhile, `libgeos_c` links privately against `libgeos` (`target_link_libraries(geos_c PRIVATE geos)`) and sets relative `INSTALL_RPATH` (`@loader_path` on macOS, `$ORIGIN` on ELF Unix, per `GH-1435`) so `libgeos_c.so.1` always resolves its matching `libgeos.so.3.x.y` sibling reliably in relocatable bundles and wheels.
+
+## Quality Assurance: XMLTester, Valgrind & OSS-Fuzz [Advanced]
+
+Beyond unit tests, GEOS maintainers guard against regressions and memory unsafety through three automated harnesses:
+
+1. **XMLTester (`tests/xmltester/`):** Over five directories (`general`, `issue`, `misc`, `robust`, `validate`) of WKT/XML fixtures run via `test_xmltester -v --test-valid-output` (`tests/xmltester/CMakeLists.txt`). A dedicated `Valgrind` CTest configuration (`all-unit-tests` and `all-xml-tests`) enables whole-suite leak checking (`--leak-check=full --error-exitcode=100`).
+2. **OSS-Fuzz (`tests/fuzz/`):** When `$ENV{LIB_FUZZING_ENGINE}` is set (`tests/fuzz/CMakeLists.txt`), CMake builds three libFuzzer targets linked against `geos_c` [@oss_fuzz]:
+   - `fuzz_geo_ops.c`: Splits fuzz input into a selector byte (`Data[0]`) and a WKT or WKB payload, exercising `GEOSBuffer`, `GEOSBufferWithStyle`, `GEOSOffsetCurve`, `GEOSConvexHull`, `GEOSConcaveHull`, `GEOSSimplify`, `GEOSTopologyPreserveSimplify`, `GEOSDelaunayTriangulation`, `GEOSVoronoiDiagram`, `GEOSMakeValid`, `GEOSUnaryUnion`, `GEOSClipByRect`, `GEOSNode`, `GEOSDistance`, `GEOSNearestPoints`, and `GEOSisValid`.
+   - `fuzz_geojson.c`: Feeds `geojson.dict`-guided bytes into `GEOSGeoJSONReader_readGeometry`.
+   - `fuzz_geo2.c`: Splits input on a NUL byte into a WKT `g1` and WKB `g2` to fuzz binary overlays (`GEOSIntersection`, `GEOSDifference`, `GEOSUnion`).
+
+   *(Maintainer note: checking `fuzz_geo_ops.c` and `fuzz_geojson.c` reveals they still call legacy non-`_r` functions like `initGEOS` and `GEOSBuffer`; migrating fuzz targets to `_r` with `GEOS_USE_ONLY_R_API` and adding multi-threaded / coverage / `RelateNG` fuzzers are high-value hardening tasks.)*
+3. **CI Matrix (`.github/workflows/ci.yml` & PostGIS Build Bots):** Pull requests run across Linux, macOS, Windows MSVC, and CodeQL, backed by OsGeo/PostGIS bare-metal build workers (`Bessie`, `Debbie`, `Winnie`, `Berrie`, `Berrie64` in `README.md`) covering FreeBSD, Windows MinGW, and 32-bit/64-bit ARM.
+
+## Cross-Architecture Floating-Point Determinism [Expert]
+
+As discussed in @sec-foundations-math, computational geometry predicates live on a razor's edge of IEEE-754 rounding. Inspecting `CMakeLists.txt` (lines 259--282) exposes three critical compiler traps GEOS maintainers actively suppress:
+
+1. **FMA contraction on ARM64 & AVX2/FMA x86 (`-ffp-contract=off` / `/fp:precise`):**
+   Modern GCC and Clang enable Fused Multiply-Add (`fma(a, b, c)`, rounding $ab + c$ once instead of rounding $ab$ then adding $c$) by default under `-std=c++17` / `-ffp-contract=fast` on ARM64 (Apple Silicon, Graviton) or `-mfma` targets. **FMA silently breaks Dekker's splitting and `TwoProduct` error-free transformations in `src/math/DD.cpp`**, corrupting `Orientation::index` and `OverlayNG`! `CMakeLists.txt` explicitly enforces `-ffp-contract=off` on GCC/Clang/AppleClang and `/fp:precise` on MSVC (referencing GCC bug `#98207`).
+2. **x87 80-bit extended precision on 32-bit x86 (`-ffloat-store`):**
+   Without SSE2 enforcement, 32-bit x86 registers hold 80-bit extended precision temporaries, causing double-rounding discrepancies when values spill to 64-bit memory. `CMakeLists.txt` adds `-ffloat-store` when `CMAKE_SIZEOF_VOID_P == 4` and disables known 32-bit-sensitive tests (`xml-issue-issue-geos-837` in `tests/xmltester/CMakeLists.txt`).
+3. **Aggressive compiler math flags (`-fno-fast-math`):**
+   IntelLLVM (`icx`/`icpx`) defaults to `-ffast-math` (assuming associativity and ignoring `NaN`/`Inf`), which invalidates `Coordinate::isValid()`, `DD`, and `OverlayNG`. `CMakeLists.txt` detects and passes `-fno-fast-math` explicitly.
+
+## Release Mechanics (`HOWTO_RELEASE`) & Downstream Coordination [Expert]
+
+`HOWTO_RELEASE` documents GEOS's 13-step release protocol:
+
+1. **Version & `CAPI_INTERFACE_*` verification:** Confirm `Version.txt` (`GEOS_PATCH_WORD=""` for final releases, `"rc1"` for candidates).
+2. **Build, Doxygen & `distcheck`:** Build with `-DBUILD_DOCUMENTATION=YES`, run `--target docs`, pass `ctest --output-on-failure`, and run `cmake --build . --target distcheck -j1` (using CPack `TBZ2` rules in `CMakeLists.txt`).
+3. **Changelog (`NEWS.md`), Tag & Tarball Verification:** Update `NEWS.md` (highlighting breaking behavioral shifts -- such as 3.13's zero-length linestring predicate change or 3.15's `BufferOp` NaN/Inf and distance-to-empty `Inf` changes -- so downstream test suites are not surprised), push tag `MAJOR.MINOR.PATCH` to trigger `.github/workflows/release.yml`, download `geos-$VERSION.tar.bz2`, rebuild out-of-tree, and re-run `ctest`.
+4. **Mirror & Branch Divergence (`PATCH == 0`):** Upload tarball to `upload.osgeo.org:/osgeo/download/geos`. On minor `.0` releases, create the new stable branch (removing `web/` from the stable branch, bumping `CAPI_INTERFACE_REVISION` to `1` on stable, and bumping `CURRENT` and `AGE` with `REVISION=0` on `main`).
+5. **Website & Downstream Sync:** Update `web/content/usage/download.md` and `web/config.toml`, close the GitHub milestone, and announce on `geos-devel`.
+
+Downstream synchronization relies on early `rc1` testing across four core consumers:
+
+- **PostGIS:** Compiles against both stable GEOS and `main` on OSGeo bots (`Debbie`/`Winnie`/`Berrie64`) so `ST_*` regression suites catch behavioral or precision shifts before GA.
+- **GDAL/OGR:** Links `libgeos_c` via CMake `FindGEOS` / `geos-config` (`--cflags`, `--ldflags`, `--revision`); `GH-1269` (`geos-targets.cmake` exported directly in the build tree) lets GDAL and PostGIS developers test against an uninstalled GEOS build tree.
+- **Shapely & R `sf`:** Both bundle binary wheels/CRAN binaries via `cibuildwheel` / `rtools` and wrap version-gated C API calls (`GEOS_CAPI_VERSION`), requiring strict backward compatibility on `libgeos_c` symbols and clean `NEWS.md` deprecation notes.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Test GEOS release candidates (`3.x.0rc1`) inside downstream PostGIS, GDAL, or Shapely CI pipelines and report regressions on `geos-devel` or GitHub Issues before final tagging.
+- Verify binary package builds (`conda-forge`, Homebrew, Debian/Ubuntu, PyPI Shapely wheels) preserve `GEOS_CAPI_VERSION` metadata and `-ffp-contract=off` flags on ARM64 runners.
+- Audit downstream migration notes in `NEWS.md` and contribute clear upgrade guides for behavior changes across minor releases.
+
+### Contribution Topics for Developers
+
+- Modernize `tests/fuzz/` harnesses (`fuzz_geo_ops.c`, `fuzz_geojson.c`, `fuzz_geo2.c`) to define `GEOS_USE_ONLY_R_API` and add dedicated fuzzers for `RelateNG`, `CoverageCleaner`, and curved geometry parsing.
+- Investigate replacing `DD` splitting bottlenecks with architecture-validated extended-precision helpers where safe (`CMakeLists.txt` `TODO` on `DD.cpp` / `long double`), verified across x86_64, ARM64, and 32-bit CI.
+- Automate `CAPI_INTERFACE_*` ABI symbol-export checks (e.g., via `abi-compliance-checker` or exported-symbol diffs in `.github/workflows/ci.yml`) to mechanically guarantee `libgeos_c.so.1` compatibility on every PR.
+- Add release-tarball smoke checks verifying out-of-tree `find_package(GEOS)` and build-tree `geos-targets.cmake` consumption by GDAL and PostGIS.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GEOS `HOWTO_RELEASE` & `Version.txt`](https://github.com/libgeos/geos/blob/main/HOWTO_RELEASE)
+- [GEOS `CMakeLists.txt` & Compiler Determinism Rules](https://github.com/libgeos/geos/blob/main/CMakeLists.txt)
+- [GEOS RFC 11 -- Version and EOL Policy](https://libgeos.org/project/rfcs/rfc11/)
+- [OSS-Fuzz Documentation (`google.github.io/oss-fuzz`)](https://google.github.io/oss-fuzz/) [@oss_fuzz]
+
+### Wikipedia
+- [Application binary interface](https://en.wikipedia.org/wiki/Application_binary_interface)
+- [CMake](https://en.wikipedia.org/wiki/CMake)
+- [Fuzzing](https://en.wikipedia.org/wiki/Fuzzing)
+- [JTS Topology Suite](https://en.wikipedia.org/wiki/JTS_Topology_Suite)
+
+### YouTube Videos
+- [Making Fuzzing Part of Your Software Development Lifecycle](https://www.youtube.com/watch?v=eg7SiXr31Qk)
+- [FOSS4G - Solving Spatial Problems with PostGIS](https://www.youtube.com/watch?v=MALBdg_BwOA)
+- [FOSS4G 2022 | Postgis Topology to secure data integrity, simple API and clean up messy simple features](https://www.youtube.com/watch?v=SbSs09ZPsLA)

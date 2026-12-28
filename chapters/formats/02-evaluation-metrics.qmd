@@ -1,0 +1,301 @@
+# Evaluation Metrics: 55 Raster & 55 Vector Criteria {#sec-metrics}
+
+::: {.chapter-meta}
+**Level:** Beginner to Intermediate | **Perspectives:** User / Contributor | **Scope:** Format evaluation rubric across GDAL 3.13 raster & vector drivers
+:::
+
+Choosing a geospatial format requires far more than checking whether `gdal_translate` or `ogr2ogr` exits with status `0`. This book defines **110 explicit, scored evaluation metrics** — **55 for raster drivers (`R01`–`R55`)** and **55 for vector drivers (`V01`–`V55`)** — organized into 10 thematic categories on a uniform **0–5 rubric**.
+
+## Scoring Formula & Use-Case Profiles
+
+For each category $c$, the category score $S_c \in [0, 100]$ is the normalized mean of its metrics:
+
+$$S_c = 100 \cdot \frac{1}{5\,|M_c|} \sum_{m \in M_c} s_m$$
+
+The composite score $S_p$ for weight profile $p$ is then:
+
+$$S_p = \sum_{c=1}^{10} \frac{w_{p,c}}{\sum_k w_{p,k}} S_c$$
+
+Tier cutoffs are fixed globally: **Tier S** ($\ge 80.0$), **Tier A** ($70.0\text{--}79.9$), **Tier B** ($58.0\text{--}69.9$), **Tier C** ($45.0\text{--}57.9$), and **Tier D** ($< 45.0$).
+
+### Raster Weight Profiles (55 Metrics, 10 Categories)
+
+| Category | General-Purpose | Cloud-Native Delivery & Analytics | Scientific & Multidimensional | Long-Term Archival & Preservation | Web & Visualization Tiles | Low-Footprint & Embedded/Edge |
+|---|---|---|---|---|---|---|
+| Data Model & Numeric Fidelity | 12% | 10% | 22% | 14% | 6% | 8% |
+| Spatial Referencing, Geodesy & Metadata | 10% | 8% | 18% | 12% | 6% | 6% |
+| Compression, Storage Efficiency & Layout | 12% | 16% | 12% | 8% | 18% | 14% |
+| Cloud-Native, Random Access & I/O | 12% | 28% | 10% | 4% | 22% | 8% |
+| Interoperability, Standards & Ecosystem | 12% | 12% | 12% | 14% | 20% | 8% |
+| GDAL Driver Completeness & Ergonomics | 10% | 6% | 6% | 4% | 6% | 8% |
+| Build, Dependencies & Licensing | 10% | 6% | 6% | 14% | 8% | 24% |
+| Empirical Testing & Quality Evidence | 8% | 5% | 6% | 6% | 4% | 8% |
+| Security, Robustness & Resilience | 7% | 4% | 3% | 8% | 5% | 12% |
+| Long-Term Archival, Viability & Maturity | 7% | 5% | 5% | 16% | 5% | 4% |
+
+### Vector Weight Profiles (55 Metrics, 10 Categories)
+
+| Category | General-Purpose | Cloud-Native & Analytics | Desktop GIS & Multi-Layer Editing | Web Maps, Streaming & APIs | Long-Term Archival & Preservation | Multi-User Enterprise Database |
+|---|---|---|---|---|---|---|
+| Geometry & Data Model Fidelity | 12% | 10% | 16% | 6% | 14% | 16% |
+| Spatial Referencing, Geodesy & Metadata | 10% | 6% | 12% | 6% | 12% | 12% |
+| Storage Efficiency, Encoding & Compression | 12% | 18% | 8% | 16% | 8% | 8% |
+| Indexing, Cloud-Native & Random Access | 12% | 28% | 10% | 22% | 4% | 22% |
+| Interoperability, Standards & Ecosystem | 12% | 12% | 14% | 24% | 14% | 10% |
+| GDAL Driver Completeness & Ergonomics | 10% | 6% | 16% | 6% | 4% | 10% |
+| Build, Dependencies & Licensing | 10% | 6% | 8% | 6% | 14% | 6% |
+| Empirical Testing & Quality Evidence | 8% | 5% | 6% | 4% | 6% | 5% |
+| Security, Robustness & Resilience | 7% | 4% | 4% | 6% | 8% | 7% |
+| Long-Term Archival, Viability & Maturity | 7% | 5% | 6% | 4% | 16% | 4% |
+
+## All 55 Raster Metrics (`R01`–`R55`)
+
+
+### Data Model & Numeric Fidelity
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `R01` | **Numeric Data-Type & Bit-Depth Breadth** | GDAL DMD_CREATIONDATATYPES / docs | 0=none/fixed 1-bit; 1=Byte only; 2=Byte+Int16/UInt16; 3=up to 32-bit int or Float32; 4=Int/UInt 8-32 + Float32/64; 5=full 8/16/32/64 int + Float32/64 + Complex |
+| `R02` | **Multi-Band & Interleaving Flexibility** | GDAL docs / spec | 0=single band only; 1=fixed 1 or 3 bands; 2=up to 4 bands (RGBA); 3=arbitrary bands fixed interleave; 4=many bands with BIL/BSQ/BIP choice; 5=unlimited bands + flexible planar/chunk layouts |
+| `R03` | **NoData, Alpha & Validity Mask Support** | GDAL docs / spec | 0=none; 1=external PAM only; 2=sentinel nodata value only; 3=nodata or alpha band; 4=nodata + alpha + internal/external mask; 5=per-band nodata + internal 1-bit mask + NaN + alpha |
+| `R04` | **Lossless Preservation & Bit-Exact Round-Trip** | Format spec / autotest2 | 0=lossy only; 1=lossy default with rounding/clamp; 2=lossless for Byte only; 3=lossless for integer types; 4=lossless for all supported scientific types; 5=strict bit-exact lossless across full type matrix |
+| `R05` | **Controlled Lossy / Near-Lossless Error Bounds** | Format spec / creation options | 0=no lossy mode; 1=uncalibrated quality knob only; 2=basic RGB JPEG/palette quantization; 3=rate/PSNR target control; 4=perceptual + multi-band lossy with tunable quality; 5=explicit numeric max-error bound (e.g. LERC MAX_Z_ERROR) or modern perceptual+near-lossless |
+| `R06` | **Color Model, Palette & Photometric Richness** | GDAL docs / spec | 0=raw numbers only; 1=gray only; 2=gray+RGB; 3=gray+RGB+palette/alpha; 4=adds YCbCr/CMYK/color profiles; 5=full ICC, HDR/PQ/HLG, palette, photometric & band color interp |
+
+### Spatial Referencing, Geodesy & Metadata
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `R07` | **CRS / SRS Fidelity** | GDAL docs / spec | 0=no CRS; 1=sidecar .prj/.aux.xml only; 2=limited EPSG/datum enum; 3=WKT1/GeoKeys basic; 4=full WKT1/EPSG + custom projections; 5=WKT2 / PROJJSON / full EPSG + engineering & vertical CRS |
+| `R08` | **Geotransform, Rotation, GCP & RPC Support** | GDAL docs | 0=no georeferencing; 1=corner bounds or world file only; 2=north-up affine only; 3=full rotated/sheared affine; 4=affine + GCPs; 5=affine + GCPs + RPCs + geolocation arrays |
+| `R09` | **Coordinate Epoch & Vertical/3D CRS Support** | GDAL DCAP_COORDINATE_EPOCH / docs | 0=none; 1=2D only; 2=implicit datum tag; 3=vertical CRS metadata text; 4=formal vertical/compound CRS; 5=compound 3D CRS + coordinate epoch for dynamic datums |
+| `R10` | **Rich Dataset & Band Metadata** | GDAL docs | 0=none; 1=sidecar only; 2=fixed header fields; 3=key-value tags/domains; 4=structured domains + units/scale/offset/descriptions; 5=hierarchical groups, CF/STAC/XML domains, units & provenance |
+| `R11` | **RAT, Histogram & Statistics Persistence** | GDAL docs | 0=none; 1=external PAM only; 2=basic min/max; 3=native stats or color table; 4=native stats + histograms; 5=native Raster Attribute Tables (RAT) + stats + histograms |
+| `R12` | **Subdatasets & Multidimensional Array Model** | GDAL DCAP_MULTIDIM_RASTER / DMD_SUBDATASETS | 0=single 2D raster only; 1=multi-file catalog only; 2=basic subdatasets; 3=subdatasets + band stacks; 4=rich hierarchical subdatasets; 5=native DCAP_MULTIDIM_RASTER with labeled N-D axes |
+
+### Compression, Storage Efficiency & Layout
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `R13` | **Compression Codec Breadth & Modernity** | Creation options / spec | 0=uncompressed only; 1=legacy RLE/PackBits; 2=DEFLATE/LZW or JPEG only; 3=multiple classic codecs; 4=includes ZSTD/LZ4/WebP/J2K; 5=modern suite (ZSTD, LERC, JXL, Blosc, AV1, etc.) |
+| `R14` | **Compression Ratio on Continuous/DEM Data** | Format design / codec capabilities | 0=uncompressed (1.0x); 1=weak generic text/RLE; 2=basic entropy coding without predictor; 3=DEFLATE/LZW with differencing; 4=floating-point predictor + ZSTD/shuffle; 5=LERC/wavelet/scientific codecs with bit-truncation or float predictors |
+| `R15` | **Compression Ratio on Imagery & Categorical Data** | Format design / codec capabilities | 0=uncompressed; 1=minimal; 2=basic lossless; 3=JPEG/PNG/LZW; 4=JPEG2000/WebP/ZSTD+predictor; 5=AVIF/JXL/WEBP/HTJ2K/ZSTD tunable per imagery vs class map |
+| `R16` | **Internal Tiling & Chunking Configurability** | Creation options / spec | 0=scanline/unstructured only; 1=fixed strips; 2=fixed tile size; 3=power-of-2 configurable 2D tiles; 4=flexible 2D tile sizes; 5=arbitrary N-D chunking and optional sharding |
+| `R17` | **Multi-Resolution Overviews / Pyramids** | GDAL docs / spec | 0=none; 1=external .ovr only; 2=fixed implicit sub-levels; 3=external + partial internal; 4=internal configurable overviews; 5=built-in multi-res pyramids with resampling & overview-only optimization |
+| `R18` | **File-Size & Extent Scalability** | Format spec | 0=<100 MB; 1=<2 GB; 2=<=4 GB 32-bit offsets; 3=tens of GB practical; 4=multi-TB (64-bit offsets / BigTIFF); 5=petabyte-scale chunked/sharded object stores |
+| `R19` | **Container Cleanliness & Sparse Storage** | Format spec | 0=fragile multi-file mess; 1=multiple mandatory sidecars; 2=pair of files (.hdr+.bil); 3=single file no sparse tiles; 4=single self-contained file or clean shard layout; 5=single file + sparse empty-tile omission (or clean sharded Zarr v3) |
+
+### Cloud-Native, Random Access & I/O
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `R20` | **HTTP Range-Request & Object Storage Efficiency** | Format spec / GDAL docs | 0=full download required; 1=many sequential seeks; 2=header + scattered reads; 3=tiled reads with multiple metadata GETs; 4=consolidated header/index enabling few GETs; 5=purpose-built cloud layout (COG/Zarr/TileDB/PMTiles-style) |
+| `R21` | **GDAL Virtual I/O (/vsi*) Support** | GDAL DCAP_VIRTUALIO | 0=local path/network only, no VSI; 1=read-only /vsimem partial; 2=limited VSI; 3=VSI read works with caveats; 4=full DCAP_VIRTUALIO read; 5=full DCAP_VIRTUALIO read+write+range caching |
+| `R22` | **Windowed Spatial Random Read Latency** | Format layout / codec | 0=must decode whole image; 1=scanline seek from start; 2=strip-level random read; 3=tile/block read with seek overhead; 4=indexed tile read with fast decompression; 5=sub-millisecond indexed chunk/tile read + header prefetch |
+| `R23` | **Parallel & Multi-Threaded I/O Support** | GDAL docs / codec | 0=strictly single-threaded; 1=external process sharding only; 2=limited decode threading; 3=multi-threaded compression option; 4=multi-threaded read and write; 5=lock-free/sharded parallel distributed read & write |
+| `R24` | **In-Place Update, Append & Streaming Write** | GDAL DCAP_CREATE / UPDATE | 0=read-only; 1=CreateCopy batch only; 2=Create write-once; 3=Create + limited metadata update; 4=in-place tile/pixel update; 5=concurrent-safe chunk append/update + streaming |
+| `R25` | **Remote Service Awareness & Auth/Retry Integration** | GDAL docs | 0=none; 1=basic URL fetch; 2=fixed protocol no auth; 3=supports HTTP headers/GDAL VSI cloud auth; 4=cloud SDK/STAC/tile-matrix discovery + retries; 5=native dynamic tiling, caching, range coalescing & cloud credentials |
+
+### Interoperability, Standards & Ecosystem
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `R26` | **Open Formal Specification & Governance** | Standards bodies / specs | 0=undocumented closed binary; 1=proprietary doc behind NDA/EULA; 2=single-vendor public spec; 3=community open spec; 4=stable foundation/consortium spec; 5=ISO/OGC/IETF/W3C open standard with active governance |
+| `R27` | **Broad Desktop GIS Software Support** | Ecosystem | 0=GDAL only / niche tool; 1=1-2 specialist apps; 2=legacy GIS tools only; 3=QGIS or ArcGIS with caveats; 4=QGIS + ArcGIS + GRASS/FME; 5=universal support across every GIS & remote sensing suite |
+| `R28` | **Programming & Data-Science Ecosystem** | Ecosystem | 0=GDAL C/C++ only; 1=single-language niche lib; 2=bindings only via GDAL; 3=good Python/R via rasterio/terra; 4=native libs in 2+ languages (Python/JS/Rust); 5=native first-class support across Python, xarray, R, Julia, JS, C++, Rust |
+| `R29` | **Web Browser & Tile-Client Readiness** | Ecosystem | 0=impossible in browser; 1=requires server transcode; 2=heavy WASM decoder only; 3=WASM/JS partial support; 4=good JS library (geotiff.js/zarr.js); 5=native browser rendering or zero-server direct web mapping |
+| `R30` | **Domain-Standard Alignment** | Standards | 0=ad-hoc legacy; 1=vendor-internal convention; 2=single agency niche; 3=recognized regional/domain format; 4=major international domain standard (CF/PDS/S-100/NITF); 5=canonical cross-domain or multi-community standard (OGC/STAC/CF/ISO) |
+| `R31` | **Zero Vendor Lock-In & Portability** | License / spec | 0=locked to commercial SDK/cloud; 1=proprietary write lock-in; 2=vendor quirks break round-trip; 3=mostly open with minor vendor tags; 4=open ecosystem with minor optional extensions; 5=completely vendor-neutral and freely convertible |
+
+### GDAL Driver Completeness & Ergonomics
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `R32` | **GDAL Read/Write Capability Completeness** | GDAL DCAP_OPEN/CREATE/CREATECOPY | 0=virtual/broken or deprecated; 1=read-only legacy; 2=read-only modern service/archive; 3=CreateCopy only; 4=Create + CreateCopy; 5=Create + CreateCopy + Update + Multidim (where applicable) |
+| `R33` | **Creation & Open Option Expressiveness** | GDAL DMD_*OPTIONLIST | 0=no options; 1=1-2 basic options; 2=3-5 options; 3=6-12 options covering basics; 4=13-24 well-structured options; 5=25+ rich, typed options or clean minimal spec needing few knobs |
+| `R34` | **Quality & Safety of Default Settings** | GDAL docs / runtime | 0=dangerous/broken defaults; 1=silent lossy or destructive defaults; 2=uncompressed strip/legacy defaults (footguns); 3=acceptable defaults requiring tuning; 4=good modern defaults with minor tweaks; 5=safe, fast, modern defaults out of the box |
+| `R35` | **Error Reporting & Strict-Mode Handling** | GDAL docs / autotest2 | 0=silent corruption/hangs/exceptions; 1=poor errors or frequent leaks on fail; 2=warns/silently drops unsupported types; 3=standard CPLError reporting; 4=strict mode + clear validation messages; 5=rigorous validation, clean CPLError, no silent data loss |
+| `R36` | **Official GDAL Documentation Quality** | gdal.org HTML size & sections | 0=missing/stub page; 1=brief summary only; 2=basic metadata + sparse options; 3=solid option list + build reqs; 4=comprehensive options + examples + caveats; 5=exemplary guide with cloud tuning, examples, RFCs & edge cases |
+| `R37` | **Format Identification (Identify) Reliability** | GDAL docs / magic bytes | 0=extension-only ambiguous collisions; 1=weak heuristic/text probe; 2=prefix/sidecar sensitive; 3=reliable extension + header check; 4=strong magic bytes / container signature; 5=unambiguous standardized binary signature + strict probe |
+
+### Build, Dependencies & Licensing
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `R38` | **Standard Distribution Availability** | Local GDAL 3.13.2 + conda/Debian | 0=never bundled / dead SDK; 1=commercial SDK manual build only; 2=rare optional plugin; 3=usually in conda-forge, spotty in distros; 4=widely packaged (conda-forge + Debian + OSGeo4W); 5=built-in by default everywhere |
+| `R39` | **License Freedom (SPDX / OSI)** | Upstream license docs | 0=proprietary paid commercial SDK (no source); 1=proprietary free-read/paid-write or restrictive EULA; 2=AGPL/AGL/BSL/source-available copyleft; 3=GPL/LGPL copyleft considerations; 4=weak copyleft / MPL / dual permissive; 5=permissive MIT/BSD/Apache/Public Domain |
+| `R40` | **Dependency Minimalism** | GDAL build requirements | 0=proprietary SDK + 10+ heavy libs; 1=heavy external runtime/DB server; 2=large C++ ecosystem (5+ deps); 3=2-4 moderate C/C++ libraries; 4=1 well-contained library (e.g. libtiff/zlib); 5=zero external dependencies (built-in) |
+| `R41` | **Dependency Maintenance Health & Bus Factor** | Upstream project state | 0=abandoned/archived/EOL; 1=unmaintained legacy code; 2=slow/rare patch releases or single maintainer; 3=steady maintenance; 4=active team & regular releases; 5=widely funded, multi-org governed, rapid security patching |
+| `R42` | **Cross-Platform Portability & Build Simplicity** | Build requirements | 0=Windows-only or defunct arch binary; 1=limited OS/arch, painful SDK setup; 2=Linux/Win/Mac with complex C++ build; 3=standard CMake package; 4=builds cleanly incl. ARM64 & static; 5=pure portable C/C++ incl. WASM/Emscripten & ARM64 |
+| `R43` | **Runtime Binary Footprint & Memory Overhead** | Dependency profile | 0=hundreds of MB / JVM / DB daemon; 1=50-150 MB SDK/runtime; 2=15-50 MB C++ stack; 3=5-15 MB typical libs; 4=1-5 MB lean C library; 5=<1 MB minimal footprint |
+
+### Empirical Testing & Quality Evidence
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `R44` | **Unit & Integration Test Depth (gdal-autotest2)** | gdal-autotest2 inventory | 0=no tests in gdal-autotest2; 1=minimal stub (<100 LOC); 2=basic smoke tests (100-500 LOC); 3=moderate suite (500-2000 LOC); 4=deep suite (2000-8000 LOC); 5=exhaustive Python+C++ suite (>8000 LOC, 1000+ asserts) |
+| `R45` | **Fuzzing Coverage (gdal-autotest2 / OSS-Fuzz)** | gdal-autotest2 fuzzers | 0=no fuzzer known; 1=indirect via core only; 2=limited targeted parser test; 3=format fuzzer exists in upstream GDAL only; 4=dedicated fuzzer in gdal-autotest2; 5=dedicated fuzzer(s) in gdal-autotest2 + mature OSS-Fuzz history |
+| `R46` | **Absence of Leak/Crash/Hang Caveats in Tests** | gdal-autotest2 test comments | 0=documented infinite loops + multiple leaks + exceptions; 1=multiple LeakCheckDisabler or UB caveats; 2=known leak/overflow workarounds; 3=minor historical bug mentions; 4=clean tests, no leak disables; 5=clean modern tests + strict sanitizers |
+| `R47` | **Cross-Platform Output Determinism** | gdal-autotest2 / format design | 0=non-deterministic/corrupts across arches; 1=platform-dependent checksums (e.g. float codec drift); 2=version-sensitive output; 3=deterministic read, variable write; 4=stable deterministic output within library; 5=bit-exact cross-platform & cross-version determinism |
+
+### Security, Robustness & Resilience
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `R48` | **Parser Safety & Attack-Surface Simplicity** | Format architecture | 0=complex untrusted XML+ASN.1+scripting/closed binary; 1=huge legacy binary parser; 2=complex C++ codec (J2K/HDF/PDF); 3=moderate parser surface; 4=clean bounded structured format; 5=minimal fixed-header/memory-safe/Rust-available parser |
+| `R49` | **Corrupt-Input Resilience & Graceful Degradation** | Format / driver design | 0=frequent crashes or total loss on single-byte flip; 1=fragile offsets/no recovery; 2=header loss ruins file; 3=partial error detection; 4=bounds-checked tiles isolate damage; 5=isolated chunks/tiles + self-describing recovery |
+| `R50` | **Built-In Data Integrity Checksums** | Format spec | 0=no checksums; 1=optional external sidecar hash; 2=single file-level checksum; 3=optional codec/stream checksum; 4=per-chunk/tile CRC32 or Fletcher32 option; 5=mandatory per-chunk/frame checksums (e.g. PNG CRC, Zarr crc32c, TileDB) |
+| `R51` | **Patent & Royalty Freedom** | Standards / patent status | 0=active encumbered patents requiring royalty; 1=uncertain/fragmented patent pool (e.g. HEVC); 2=expired-soon/complex licensing; 3=RAND/royalty-free with conditions; 4=generally unencumbered; 5=completely patent-free / expired / open royalty-free |
+
+### Long-Term Archival, Viability & Maturity
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `R52` | **Long-Term Archival & Preservation Suitability** | LOC / digital preservation | 0=proprietary/ephemeral/service-only; 1=obsolete undocumented binary; 2=specialty legacy format needing conversion; 3=acceptable with caveats; 4=strong open archival option; 5=gold-standard preservation format (self-describing, open, ubiquitous) |
+| `R53` | **Industry Momentum & Adoption Trajectory** | Current GIS trends (2026) | 0=deprecated/removed/dead; 1=steeply declining legacy; 2=niche static maintenance; 3=stable mature workhorse; 4=widely growing adoption; 5=dominant/rapidly accelerating modern standard |
+| `R54` | **Inspection, Validation & CLI Tooling** | Ecosystem tools | 0=none; 1=vendor GUI only; 2=gdalinfo only; 3=basic dump/verify scripts; 4=rich CLI tools (tiffdump/ncdump/h5dump); 5=ecosystem validators + inspect/optimize CLIs (rio-cogeo, validate_cog, zarr, etc.) |
+| `R55` | **Dual-Mode Raster+Vector Packaging** | GDAL DCAP_RASTER + DCAP_VECTOR | 0=raster only; 1=external sidecar pairing only; 2=limited annotation/GML metadata; 3=embeds vector overlays read-only; 4=multi-model container (basic R+V); 5=first-class unified raster+vector container (e.g. GPKG, TileDB, netCDF/PDF) |
+
+## All 55 Vector Metrics (`V01`–`V55`)
+
+
+### Geometry & Data Model Fidelity
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `V01` | **Simple Features Geometry Breadth** | GDAL docs / spec | 0=non-spatial/tabular only; 1=points only; 2=points+lines or no holes; 3=Point/Line/Polygon basic; 4=all single+multi types; 5=full Simple Features incl. GeometryCollection & mixed |
+| `V02` | **Advanced Geometries (Z, M, Curves, 3D)** | GDAL DCAP_Z/MEASURED/CURVE_GEOMETRIES | 0=2D planar only; 1=partial Z; 2=Z only; 3=Z + M; 4=Z + M + Curves/Arcs; 5=Z + M + Curves + Polyhedral/TIN/3D solids |
+| `V03` | **Coordinate Precision & Float64 Fidelity** | GDAL DCAP_HONOR_GEOM_COORDINATE_PRECISION | 0=quantized/integer lossy tile coords; 1=float32 or coarse text truncation; 2=fixed decimal defaults; 3=float64 without explicit precision metadata; 4=full IEEE-754 float64; 5=float64 + explicit coordinate precision/quantization metadata |
+| `V04` | **Attribute Data-Type Richness** | GDAL DMD_CREATIONFIELDDATATYPES | 0=no attributes or string-only; 1=string+num basic (e.g. truncated DBF); 2=Int/Real/String; 3=adds Date/DateTime/Int64; 4=adds Binary/Bool/List; 5=full rich types incl. Decimal/JSON/Lists/Nested/Binary/UUID |
+| `V05` | **Constraints, Nulls & Field Domains** | GDAL DCAP_NOTNULL/UNIQUE/DEFAULT/FIELD_DOMAINS | 0=no nulls or constraints; 1=nullable only; 2=NOT NULL or basic widths; 3=NOT NULL + DEFAULT; 4=adds UNIQUE + field domains/subtypes; 5=full relational constraints, CHECK, FK, and coded/range domains |
+| `V06` | **Multi-Layer, Multi-Geom & Relationships** | GDAL DCAP_MULTIPLE_VECTOR_LAYERS / RELATIONSHIPS / NONSPATIAL | 0=single fixed layer; 1=single layer per file only; 2=multi-file folder layers; 3=multiple layers in one dataset; 4=multiple layers + non-spatial tables; 5=multi-layer + non-spatial + multi-geom columns + DCAP_RELATIONSHIPS |
+
+### Spatial Referencing, Geodesy & Metadata
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `V07` | **CRS / SRS Fidelity** | GDAL docs / spec | 0=no CRS; 1=Web Mercator/WGS84 hardcoded only (no override); 2=sidecar .prj only; 3=EPSG code only; 4=full WKT1/EPSG; 5=full WKT2 / PROJJSON / custom & vertical CRS |
+| `V08` | **Coordinate Epoch & Dynamic Datum Support** | GDAL DCAP_COORDINATE_EPOCH | 0=none; 1=implicit datum; 2=metadata note only; 3=vertical CRS only; 4=compound 3D CRS; 5=native DCAP_COORDINATE_EPOCH support |
+| `V09` | **Feature Styles & Symbology Persistence** | GDAL DCAP_FEATURE_STYLES | 0=none; 1=ad-hoc string tag; 2=basic color/name; 3=partial OGR style strings; 4=rich layer styling/CAD symbology; 5=full DCAP_FEATURE_STYLES or native embedded cartography |
+| `V10` | **Dataset/Layer Metadata & Provenance** | GDAL docs | 0=none; 1=filename/sidecar only; 2=basic layer description; 3=dataset key-value metadata; 4=rich layer + field aliases/descriptions/comments; 5=standardized ISO/OGC/GeoParquet/GPKG provenance metadata |
+| `V11` | **Schema Clarity & Evolution Safety** | Format spec | 0=fragile fixed 10-char schema; 1=schema-less inconsistent inference; 2=rigid schema hard to migrate; 3=explicit schema with limited alter; 4=explicit typed schema with clean alter/add; 5=strict typed schema + versioned evolution/nested structs |
+| `V12` | **Topology & Spatial Integrity** | Format spec | 0=no guarantees (spaghetti); 1=implicit tile clipping; 2=simple winding conventions; 3=valid Simple Features convention; 4=optional topology rules/checks; 5=explicit arc-node topology or enforced DB geometry checks |
+
+### Storage Efficiency, Encoding & Compression
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `V13` | **Serialization Compactness** | Format encoding | 0=very verbose XML/GML/text; 1=verbose JSON/CSV; 2=compact text/polyline; 3=uncompressed binary; 4=efficient binary (WKB/FlatBuffers/PBF); 5=columnar binary with dictionary/delta/RLE encoding |
+| `V14` | **Compression Codec Support** | Creation options / spec | 0=none; 1=external zip only (.kmz/.zip); 2=single legacy codec (GZIP/DEFLATE); 3=multiple classic codecs; 4=ZSTD/Brotli/Snappy optional; 5=per-column modern codecs (ZSTD, LZ4, Brotli, dictionary, RLE) |
+| `V15` | **Columnar & Analytical Query Efficiency** | Format architecture | 0=row-wise text scan; 1=row-wise binary scan; 2=indexed row store; 3=SQL B-tree row store; 4=hybrid vectorized/Arrow support; 5=native columnar with projection, predicate & row-group stats pushdown |
+| `V16` | **File-Size & Feature-Count Scalability** | Format spec | 0=<10 MB browser/API limit; 1=<100 MB practical; 2=<=2 GB limit (e.g. SHP/DBF); 3=tens of GB; 4=multi-TB single DB/file; 5=petabyte-scale partitioned lakehouse/object store |
+| `V17` | **Single-File Cleanliness** | Format spec | 0=5+ mandatory/optional sidecars; 1=3-4 sidecar files; 2=pair of files; 3=directory bundle (.gdb); 4=single file + optional WAL/index; 5=single self-contained portable file (or clean Hive-partitioned Parquet) |
+| `V18` | **Human Readability & Git Diffability** | Format encoding | 0=opaque proprietary binary; 1=opaque open binary; 2=binary with good text dumpers; 3=compact structured text/JSON; 4=clean line-delimited JSON/CSV (great diffs); 5=canonical human-readable & diff-friendly text (GeoJSONSeq/CSV/GMT) |
+
+### Indexing, Cloud-Native & Random Access
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `V19` | **Built-In Spatial Index Quality** | GDAL DCAP_FAST_SPATIAL_FILTER / spec | 0=no spatial index; 1=external optional index (.qix/.spx); 2=simple grid/tile bbox; 3=standard R-tree/quadtree; 4=packed Hilbert R-tree / covering bbox cols; 5=enterprise GiST/SP-GiST/Hilbert-sorted row-group & R-tree |
+| `V20` | **Fast Extent & Feature Count** | GDAL DCAP_FAST_GET_EXTENT / FAST_FEATURE_COUNT | 0=full scan for both; 1=metadata hint unreliable; 2=fast count OR extent only; 3=fast extent + slow count; 4=fast count + extent via header/stats; 5=O(1) authoritative extent + feature count |
+| `V21` | **HTTP Range-Request & Cloud Efficiency** | Format architecture | 0=full download required; 1=streaming line-by-line only; 2=poor random HTTP seeking; 3=moderate SQLite/VSI range reads; 4=purpose-built range requests (FlatGeobuf/GeoParquet v1.0); 5=best-in-class cloud range reads (GeoParquet bbox/PMTiles/FGB) |
+| `V22` | **GDAL Virtual I/O (/vsi*) Support** | GDAL DCAP_VIRTUALIO | 0=no VSI (network/DB daemon only); 1=partial /vsimem; 2=limited read-only VSI; 3=VSI read works; 4=full DCAP_VIRTUALIO read; 5=full DCAP_VIRTUALIO read+write+range coalescing |
+| `V23` | **Attribute Filtering & SQL Pushdown** | GDAL DCAP_ATTRIBUTE_FILTER / SQL | 0=none; 1=client-side scan only; 2=basic filter; 3=OGR SQL/simple WHERE; 4=native SQLite/DuckDB/server WHERE pushdown; 5=full SQL engine with joins, CTEs, window & spatial functions |
+| `V24` | **Streaming & Zero-Copy Arrow Support** | GDAL Arrow stream / sequential | 0=must load all in RAM; 1=slow DOM parse; 2=basic sequential cursor; 3=fast streaming read/write; 4=GDAL Arrow stream or vectorized batches; 5=native zero-copy GeoArrow/Arrow C Data Interface |
+| `V25` | **Multi-User Concurrency & ACID Transactions** | GDAL DCAP_TRANSACTIONS / UPSERT | 0=read-only / no safe concurrent access; 1=single writer corrupts under concurrency; 2=file locking single-writer; 3=transactions on single-user file; 4=ACID WAL transactions + upsert; 5=full multi-user MVCC, ACID, upsert, roles & replication |
+
+### Interoperability, Standards & Ecosystem
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `V26` | **Open Formal Specification & Governance** | Standards bodies | 0=undocumented closed binary; 1=NDA/EULA proprietary spec; 2=single-vendor public spec; 3=community open spec; 4=foundation/consortium spec (Apache/Cloud-Native Geo); 5=OGC/ISO/IETF open standard |
+| `V27` | **Broad Desktop GIS Software Support** | Ecosystem | 0=GDAL only / niche; 1=1-2 specialist tools; 2=legacy GIS tools only; 3=QGIS partial or ArcGIS plugin; 4=QGIS + ArcGIS + GRASS/FME; 5=universal support across QGIS, ArcGIS, FME, DuckDB, PostGIS |
+| `V28` | **Programming & Data-Science Ecosystem** | Ecosystem | 0=GDAL C/C++ only; 1=niche single-lang lib; 2=via GDAL bindings only; 3=good Python geopandas/R sf; 4=native multi-lang + DuckDB/Polars; 5=first-class native support across Python, DuckDB, Spark, Sedona, R, Rust, JS, Go |
+| `V29` | **Web Browser, API & Map-Tile Readiness** | Ecosystem | 0=server/desktop only; 1=needs conversion; 2=heavy WASM lib; 3=JS parser exists; 4=great web streaming (FlatGeobuf/OAPIF/GeoJSONSeq); 5=native web standard (GeoJSON, MVT, PMTiles) |
+| `V30` | **Domain-Standard Alignment** | Standards | 0=ad-hoc legacy; 1=vendor internal; 2=single country/agency; 3=regional/sector spec; 4=international domain standard (S-57, OSM, GTFS, GPX, KML, INSPIRE); 5=canonical cross-domain geospatial standard |
+| `V31` | **Zero Vendor Lock-In & Portability** | License / spec | 0=locked to proprietary cloud/SDK; 1=proprietary write/license lock-in; 2=vendor dialect breaks round-trip; 3=mostly open minor quirks; 4=open ecosystem minor extensions; 5=completely vendor-neutral & freely convertible |
+
+### GDAL Driver Completeness & Ergonomics
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `V32` | **Full CRUD & Schema-Editing Support** | GDAL DCAP_CREATE/DELETE/ALTER/RANDOM_WRITE | 0=read-only / remote query only; 1=read-only file; 2=Create + SequentialWrite only; 3=Create + DeleteFeature/Update; 4=Create + Update + Add/Delete fields & layers; 5=full CRUD + AlterField + RenameLayer + Upsert |
+| `V33` | **Dataset, Layer & Open Option Richness** | GDAL option lists | 0=no options; 1=1-2 options; 2=3-5 options; 3=6-12 options; 4=13-24 options; 5=25+ expressive typed options or clean minimal spec needing few knobs |
+| `V34` | **Quality & Safety of Default Settings** | GDAL docs / runtime | 0=dangerous/corrupting defaults; 1=lossy encoding/truncation defaults (e.g. non-UTF8); 2=missing spatial index / poor defaults; 3=reasonable defaults needing tuning; 4=good modern defaults; 5=safe, UTF-8, indexed, fast defaults out of the box |
+| `V35` | **Error Reporting & No-Silent-Truncation** | GDAL docs / autotest2 | 0=silent field/string/geometry truncation or crash; 1=frequent silent lossy coercion; 2=warns while dropping data; 3=standard CPLError; 4=strict checks + clear messages; 5=rigorous schema/type validation with zero silent loss |
+| `V36` | **Official GDAL Documentation Quality** | gdal.org HTML docs | 0=missing/stub; 1=brief summary; 2=sparse options; 3=solid option docs + build notes; 4=detailed options + SQL + examples; 5=exemplary docs with performance, cloud & edge-case guides |
+| `V37` | **Format Identification (Identify) Reliability** | GDAL docs / probing | 0=ambiguous collisions (XML/text/DB); 1=weak heuristic/extension only; 2=sensitive to prefix/encoding; 3=good extension + header probe; 4=strong magic bytes / application_id; 5=unambiguous standardized binary magic/schema |
+
+### Build, Dependencies & Licensing
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `V38` | **Standard Distribution Availability** | Local GDAL 3.13.2 + conda/Debian | 0=rare/commercial SDK only; 1=manual build with proprietary deps; 2=optional plugin often missing; 3=conda-forge common, spotty distro; 4=widely packaged; 5=built-in by default everywhere |
+| `V39` | **License Freedom (SPDX / OSI)** | Upstream license docs | 0=proprietary paid commercial SDK; 1=proprietary free-read/restricted EULA; 2=AGPL/AGL/BSL/source-available; 3=GPL/LGPL copyleft; 4=MPL / weak copyleft; 5=permissive MIT/BSD/Apache/Public Domain |
+| `V40` | **Dependency Minimalism** | GDAL build requirements | 0=proprietary SDK + heavy server/JVM; 1=large external DB/C++ stack; 2=several heavy libs (Arrow/Boost/Xerces); 3=2-3 moderate libs; 4=1 lean lib (sqlite3/libpq/libcurl); 5=zero external dependencies (built-in) |
+| `V41` | **Dependency Maintenance Health & Bus Factor** | Upstream project state | 0=abandoned/archived/EOL; 1=unmaintained legacy; 2=slow maintenance/single author; 3=steady maintenance; 4=active team & releases; 5=well-funded multi-org flagship project |
+| `V42` | **Cross-Platform Portability & Build Simplicity** | Build requirements | 0=Windows-only or defunct arch; 1=painful OS-specific SDK/ODBC; 2=complex C++ build chain; 3=standard CMake package; 4=clean incl. ARM64/static; 5=pure portable incl. WASM & ARM64 |
+| `V43` | **Runtime Binary Footprint & Memory Overhead** | Dependency profile | 0=heavy DB server/JVM/100+ MB; 1=40-100 MB (e.g. Arrow full); 2=15-40 MB; 3=5-15 MB; 4=1-5 MB (SQLite/libpq); 5=<1 MB minimal |
+
+### Empirical Testing & Quality Evidence
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `V44` | **Unit & Integration Test Depth (gdal-autotest2)** | gdal-autotest2 inventory | 0=no tests in gdal-autotest2; 1=minimal stub (<100 LOC); 2=smoke tests (100-500 LOC); 3=moderate suite (500-2000 LOC); 4=deep suite (2000-8000 LOC); 5=exhaustive Python+C++ suite (>8000 LOC, 1000+ asserts) |
+| `V45` | **Fuzzing Coverage (gdal-autotest2 / OSS-Fuzz)** | gdal-autotest2 fuzzers | 0=no fuzzer known; 1=indirect only; 2=limited targeted test; 3=upstream GDAL fuzzer only; 4=dedicated fuzzer in gdal-autotest2; 5=dedicated fuzzer(s) in gdal-autotest2 + mature OSS-Fuzz |
+| `V46` | **Absence of Leak/Crash/Corruption Caveats** | gdal-autotest2 findings | 0=documented corruption/crashes/leaks; 1=multiple LeakCheckDisabler/UB caveats; 2=notable bug mentions/fragile fuzz tests; 3=minor historical bug notes; 4=clean tests; 5=clean modern tests under strict sanitizers |
+| `V47` | **Deterministic Serialization & Round-Trip** | Format design / autotest2 | 0=loses topology/data/names on round-trip; 1=inconsistent encoding/field order; 2=minor rounding/type drift; 3=stable read, minor write variance; 4=deterministic within GDAL; 5=bit-stable cross-platform round-trip |
+
+### Security, Robustness & Resilience
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `V48` | **Parser Safety & Attack-Surface Simplicity** | Format architecture | 0=XXE/XML bombs/scripting/closed binary; 1=huge legacy binary/COM/ODBC parser; 2=complex XML/GML/SQL surface; 3=moderate parser surface; 4=clean bounded format (FlatBuffers/WKB/JSON); 5=minimal memory-safe/Rust-ready parser |
+| `V49` | **Corrupt-Input Resilience & Recovery** | Format / driver design | 0=total loss on single bad byte/desync; 1=fragile multi-file desync (SHP/DBF); 2=truncation breaks entire file; 3=partial recovery possible; 4=row-group/feature isolation; 5=transactional WAL + integrity verification |
+| `V50` | **Checksums & Atomic Write Safety** | Format spec | 0=none; 1=manual external hash; 2=temp-file replace pattern only; 3=optional page/stream checksum; 4=WAL atomic commits / DB checksums; 5=mandatory per-page/block checksums + ACID atomic commit |
+| `V51` | **Patent & Royalty Freedom** | Standards / patent status | 0=active encumbered patents; 1=restrictive proprietary licensing terms; 2=complex/uncertain; 3=RAND terms; 4=generally unencumbered; 5=completely patent-free / open royalty-free |
+
+### Long-Term Archival, Viability & Maturity
+
+| ID | Metric | Evidence Source | 0–5 Rubric |
+|---|---|---|---|
+| `V52` | **Long-Term Archival & Preservation Suitability** | LOC / digital preservation | 0=proprietary/cloud-only ephemeral; 1=obsolete closed binary; 2=legacy multi-file fragility; 3=acceptable with caveats; 4=strong open archival option; 5=gold-standard preservation format (open, self-contained, ubiquitous) |
+| `V53` | **Industry Momentum & Adoption Trajectory** | Current GIS trends (2026) | 0=deprecated/removed/dead; 1=steeply declining legacy; 2=niche static; 3=stable mature workhorse; 4=widely growing adoption; 5=dominant / rapidly accelerating modern standard |
+| `V54` | **Inspection, Validation & CLI Tooling** | Ecosystem tools | 0=none; 1=vendor GUI only; 2=ogrinfo only; 3=basic validators/scripts; 4=rich CLI tools (sqlite3/jq/tippecanoe); 5=ecosystem CLIs (duckdb, parquet-tools, jq, sqlite3, pmtiles, gpq, ogrinfo) |
+| `V55` | **Dual-Mode Raster+Vector Packaging** | GDAL DCAP_RASTER + DCAP_VECTOR | 0=vector only; 1=sidecar pairing only; 2=limited embedded rasters; 3=embeds tiles/overlays read-only; 4=multi-model container (basic R+V); 5=first-class unified raster+vector container (e.g. GPKG, TileDB, netCDF/PDF) |
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Propose new domain-specific weight profiles (e.g., Robotics/ROS2 edge telemetry or Polar/Antarctic projections) by opening a discussion or PR against `data/metrics_raster.json` and `data/metrics_vector.json`.
+- Report real-world format round-trip surprises (such as silent `Int64`, `NoData`, or vertical-CRS loss) with minimal reproducible `gdalinfo`/`ogrinfo` outputs to help refine metric rubrics.
+- Benchmark cloud-egress range requests on representative datasets (`COG`, `Zarr`, `GeoParquet`, `FlatGeobuf`) and contribute empirical HTTP request counts.
+- Review driver documentation on `gdal.org` for undocumented limitations in `DMD_CREATIONDATATYPES` or `DMD_CREATIONFIELDDATATYPES` and submit RST doc patches.
+
+### Contribution Topics for Developers
+
+- Write automated GDAL `pytest` round-trip property tests in `autotest/` verifying numeric fidelity, `NoData`, and CRS epoch preservation across drivers.
+- Extend `scripts/score_drivers.py` or `OSGeo/gdal` driver metadata (`DCAP_*` / `DMD_*`) so capabilities like multidimensional or curved geometry support are programmatically exposed.
+- Audit driver `IRasterIO` and `IGetExtent` fast paths against our Cloud-Native (`R23`–`R30`, `V21`–`V26`) criteria and submit upstream optimizations.
+- Add `gdal-autotest2` or upstream `fuzzers/` harnesses for under-fuzzed Tier B/C formats lacking continuous fuzzing coverage.
+
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL Data Model Documentation](https://gdal.org/en/stable/user/raster_data_model.html)
+- [GDAL Vector Data Model Documentation](https://gdal.org/en/stable/user/vector_data_model.html)
+- [Library of Congress Sustainability of Digital Formats](https://www.loc.gov/preservation/digital/formats/)
+- [OGC Standards Index](https://www.ogc.org/standards/)
+
+### Wikipedia
+- [Raster graphics](https://en.wikipedia.org/wiki/Raster_graphics)
+- [Vector graphics](https://en.wikipedia.org/wiki/Vector_graphics)
+- [Weighted arithmetic mean](https://en.wikipedia.org/wiki/Weighted_arithmetic_mean)
+- [Data compression](https://en.wikipedia.org/wiki/Data_compression)
+
+### YouTube Videos
+- [Introduction and Course Overview - Mastering GDAL Tools](https://www.youtube.com/watch?v=72WVyc8Jtz4)
+- [FOSS4G - Cloud optimized formats for rasters and vectors explained](https://www.youtube.com/watch?v=hnWkbMBdhyg)
+- [GIS File Formats and Good Practice - Hans van der Kwast](https://www.youtube.com/watch?v=kggwFZHXCl4)

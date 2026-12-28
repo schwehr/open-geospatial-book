@@ -1,0 +1,224 @@
+# GDAL User Guide: Data Models, Unified CLI, and Production Workflows {#sec-gdal-user}
+
+::: {.chapter-meta}
+**Level:** Beginner to Intermediate | **Perspectives:** User | **Scope:** Raster, OGR vector, and multidimensional data models; the GDAL 3.11--3.13 unified `gdal` CLI and classic tool crosswalk; VSI virtual filesystems; VRT/GTI/STACIT virtual mosaics; Python `osgeo` vs `rasterio`/`pyogrio`; top 10 user pitfalls
+:::
+
+GDAL (the Geospatial Data Abstraction Library) sits at the top of the core C/C++ geospatial trio, orchestrating coordinate transformations from PROJ (@sec-proj-user) and topological predicates and overlay operations from GEOS (@sec-geos-user) across hundreds of storage formats. Using GDAL effectively as a practitioner requires understanding three distinct data models, choosing the right command-line or Python interface, exploiting virtual filesystems for cloud object stores, and avoiding subtle defaults that silently inflate file sizes or corrupt axis order.
+
+## GDAL's Three Data Models `[Beginner]`
+
+Every dataset opened by GDAL exposes one (or occasionally more than one, as in `NetCDF`, `HDF5`, `Zarr`, `GPKG`, or `GTiff`/`MBTiles`) of three complementary data models [@gdal_docs].
+
+### The 2D Raster Data Model
+
+A classic raster `GDALDataset` models a georeferenced 2D grid of pixels divided into one or more homogeneous bands (`GDALRasterBand`), all sharing the same pixel dimensions ($X_{\text{size}} \times Y_{\text{size}}$) and spatial reference (`OGRSpatialReference`):
+
+- **Dataset & Subdatasets:** Top-level container holding raster width, height, band count, spatial reference system (SRS), metadata domains (including `IMAGE_STRUCTURE`, `RPC`, `GEOLOCATION`), and optional `SUBDATASETS` for multi-grid containers like HDF5 or GeoPackage raster tables.
+- **Band (`GDALRasterBand`):** Stores a single channel (e.g., Red, Elevation, Quality Bitmask) with a fixed GDAL pixel data type (`Byte`, `Int8`, `UInt16`, `Int16`, `UInt32`, `Int32`, `UInt64`, `Int64`, `Float16`, `Float32`, `Float64`, and complex types `CInt16`, `CInt32`, `CFloat32`, `CFloat64`), natural block/tile dimensions ($B_x \times B_y$), an optional `NoData` value (or per-dataset mask band per RFC 15), scale/offset calibration ($v_{\text{phys}} = \text{offset} + \text{scale} \cdot v_{\text{raw}}$), and a color interpretation (`GCI_RedBand`, `GCI_PaletteIndex`, `GCI_GrayIndex`, etc.).
+- **Affine GeoTransform (`GDALGeoTransform`):** Maps pixel/line coordinates $(p, l)$ in raster space to georeferenced coordinates $(X_{\text{geo}}, Y_{\text{geo}})$ via six coefficients:
+
+$$
+\begin{aligned}
+X_{\text{geo}} &= GT_0 + p \cdot GT_1 + l \cdot GT_2 \\
+Y_{\text{geo}} &= GT_3 + p \cdot GT_4 + l \cdot GT_5
+\end{aligned}
+$$
+
+For north-up images without rotation or shear ($GT_2 = GT_4 = 0$), $GT_0$ and $GT_3$ give the top-left corner of the top-left pixel (under `AREA_OR_POINT=Area`), $GT_1$ is pixel width, and $GT_5$ is negative pixel height. Non-affine georeferencing falls back to Ground Control Points (GCPs), Rational Polynomial Coefficients (RPCs), or geolocation arrays.
+- **Overviews (`GetOverview`):** Reduced-resolution pyramid levels (typically powers of two: $1/2, 1/4, 1/8, \dots$) embedded internally (e.g., Cloud-Optimized GeoTIFF IFDs) or stored externally in `.ovr` sidecars so interactive viewers and downsampled reads never scan full-resolution imagery.
+- **ColorTable (`GDALColorTable`):** Maps discrete integer pixel values (most commonly `Byte` or `UInt16`) to RGBA tuples for indexed/paletted rasters, complemented by Raster Attribute Tables (`GDALRasterAttributeTable`) for thematic or categorical attributes.
+
+### The OGR Vector Data Model
+
+What users still casually call "OGR" (from the historical *OpenGIS Simple Features Reference Implementation* merged cleanly into `libgdal` in GDAL 2.0 via RFC 46) provides a relational-spatial feature model aligned with OGC Simple Features [@ogc_sfa]:
+
+- **Dataset (`GDALDataset`, historically `OGRDataSource`):** A container such as a GeoPackage database, Shapefile directory, PostGIS connection, or GeoParquet file holding one or more layers.
+- **Layer (`OGRLayer`):** Roughly equivalent to a database table, exposing a feature count (exact or fast-bounded), spatial extent, coordinate reference system, capability flags (`OLCFastSpatialFilter`, `OLCRandomWrite`, `OLCFastGetArrowStream`), and an attribute/spatial filter state.
+- **Feature Definition (`OGRFeatureDefn`) & Field Definitions (`OGRFieldDefn`, `OGRGeomFieldDefn`):** Schema metadata specifying attribute column names, types (`OFTInteger`, `OFTInteger64`, `OFTReal`, `OFTString`, `OFTDate`, `OFTDateTime`, `OFTBinary`, list types), subtypes (`OFSTBoolean`, `OFSTInt16`, `OFSTFloat32`, `OFSTJSON`, `OFSTUUID`), width/precision, nullability, and one or more geometry columns (RFC 41).
+- **Feature (`OGRFeature`):** One row pairing a 64-bit integer feature ID (`GIntBig FID`), attribute values, and zero or more `OGRGeometry` objects.
+- **Geometry (`OGRGeometry`):** Hierarchical class tree (`OGRPoint`, `OGRLineString`, `OGRPolygon`, `OGRMultiPoint`, `OGRMultiLineString`, `OGRMultiPolygon`, `OGRGeometryCollection`, plus ISO SQL/MM curves like `OGRCircularString` and `OGRCompoundCurve`, and `TIN`/`PolyhedralSurface`) with optional `Z` and `M` dimensions.
+
+### The Multidimensional Data Model (RFC 75)
+
+Introduced in GDAL 3.1 via RFC 75 (`GDAL_OF_MULTIDIM_RASTER`) and modeled after HDF5 and netCDF, the multidimensional API handles $N$-dimensional Earth-system datacubes (e.g., `(time, level, y, x)`) without flattening slices into thousands of 2D bands:
+
+- **Group (`GDALGroup`):** Hierarchical namespace analogous to a filesystem directory or HDF5 Group, containing sub-groups, arrays, dimensions, and attributes.
+- **MDArray (`GDALMDArray`):** An $N$-dimensional tensor (`Float32`, `Float64`, compound `GDALExtendedDataType`, etc.) with chunking/block sizes, optional `OGRSpatialReference`, `NoData`, scale/offset, unit, and zero-copy or strided slicing (`GetView()`, `Transpose()`, `Resample()`).
+- **Dimension (`GDALDimension`):** Named axis with length, semantic type (`HORIZONTAL_X`, `HORIZONTAL_Y`, `VERTICAL`, `TEMPORAL`, `PARAMETRIC`), direction (`EAST`, `NORTH`, `UP`, `FUTURE`, etc.), and an optional 1D indexing coordinate variable (`GDALMDArray`).
+- **Attribute (`GDALAttribute`):** Typed scalar or array metadata attached to a `GDALGroup`, `GDALMDArray`, or `GDALDimension`.
+
+## The Unified `gdal` CLI and Classic Utilities Crosswalk `[Beginner]`
+
+Starting in GDAL 3.11 (RFC 104) and expanded substantially in GDAL 3.12 and 3.13, GDAL ships a unified, discoverable `gdal` front-end binary alongside the classic standalone utilities (`gdalinfo`, `gdal_translate`, `gdalwarp`, `ogrinfo`, `ogr2ogr`). While the unified `gdal` interface is currently marked provisional (allowing option refinements before final freeze), it solves decades of inconsistent option naming (`-of` vs `-f`, `-tr` vs `-outsize`, positional source/destination ordering) and introduces composable in-memory pipelines.
+
+Top-level subcommands in GDAL 3.13.2 include:
+
+- `gdal info <INPUT>` / `gdal <FILENAME>`: Inspect raster or vector datasets (defaulting to structured JSON output).
+- `gdal convert <INPUT> <OUTPUT>`: Shortcut dispatching to `gdal raster convert` or `gdal vector convert`.
+- `gdal raster <SUBCOMMAND>`: Over 40 raster operations including `info`, `convert`, `reproject`, `clip`, `mosaic`, `stack`, `overview`, `tile`, `calc`, `hillshade`, `slope`, `aspect`, `contour`, `polygonize`, `footprint`, `sieve`, `fill-nodata`, `viewshed`, `zonal-stats`, `compare`, and `pipeline`.
+- `gdal vector <SUBCOMMAND>`: Over 35 vector operations including `info`, `convert`, `reproject`, `clip`, `filter`, `select`, `sql`, `buffer`, `make-valid`, `check-geometry`, `check-coverage`, `clean-coverage`, `simplify`, `simplify-coverage`, `concat`, `partition`, `sort`, `rasterize`, `grid`, and `pipeline`.
+- `gdal mdim <SUBCOMMAND>`: Multidimensional `info`, `convert`, and `mosaic`.
+- `gdal vsi <SUBCOMMAND>`: Cloud and archive filesystem operations (`list`, `copy`, `move`, `delete`, `sync`, `sozip`).
+- `gdal dataset <SUBCOMMAND>` & `gdal driver <SUBCOMMAND>`: Format-agnostic `identify`/`check`/`copy`/`rename`/`delete` and driver-specific utilities (`cog`, `gpkg`, `gti`, `openfilegdb`, `pdf`, `rpftoc`).
+- `gdal pipeline` / `gdal read <INPUT> ! ... ! write <OUTPUT>`: Chained raster or vector processing steps joined by `!` without writing intermediate temporary files to disk.
+
+| Classic Utility | Unified `gdal` Equivalent (3.11--3.13) | Key Workflow Improvement |
+|---|---|---|
+| `gdalinfo` | `gdal raster info` (or `gdal <file>`) | Structured JSON by default (`-f text` for human view) |
+| `gdal_translate` | `gdal raster convert` / `clip` / `select` / `scale` | Explicit task verbs instead of overloaded translate flags |
+| `gdalwarp` | `gdal raster reproject` | Consistent `--dst-crs`, `--res`, `--resampling` flags |
+| `gdalbuildvrt` | `gdal raster mosaic` / `gdal raster stack` | Unified VRT and materialized mosaic creation |
+| `gdaladdo` | `gdal raster overview add` | Subcommand-grouped overview management (`add`, `delete`) |
+| `ogrinfo` | `gdal vector info` / `gdal vector sql` | Separates inspection from SQL execution |
+| `ogr2ogr` | `gdal vector convert` / `reproject` / `clip` / `sql` | Pipeline-composable steps with uniform `--co` / `--lco` |
+| `gdal_rasterize` | `gdal vector rasterize` | Clear vector-to-raster grouping |
+| `sozip` | `gdal vsi sozip` | Integrated into `gdal vsi` subcommands |
+
+### Composable Pipelines and `.gdalg.json` Streamed Datasets
+
+The unified CLI separates `read`, processing steps, and `write` with `!` tokens (in Bash, quote `'!'` or surround with spaces where shell history expansion is disabled). For example, reprojecting, clipping, and writing a Cloud-Optimized GeoTIFF in a single streaming pass looks like:
+
+```bash
+gdal raster pipeline \
+  ! read /vsicurl/https://example.org/dem.tif \
+  ! reproject --dst-crs=EPSG:32610 --res=10,10 --resampling=bilinear \
+  ! clip --bbox=540000,4180000,560000,4200000 \
+  ! write --of=COG --co=COMPRESS=DEFLATE --co=PREDICTOR=2 dem_clip_cog.tif
+```
+
+Vector pipelines work identically, e.g., filtering attributes, validating geometries, reprojecting, and sorting spatially before writing GeoParquet:
+
+```bash
+gdal vector pipeline \
+  ! read parcels.gpkg \
+  ! filter --where="area_m2 > 500" \
+  ! make-valid \
+  ! reproject --dst-crs=EPSG:4326 \
+  ! sort \
+  ! write --of=Parquet --lco=COMPRESSION=ZSTD parcels_valid.parquet
+```
+
+When `--output-format=GDALG` is chosen (supported by `gdal raster pipeline`, `gdal raster mosaic`, `gdal raster stack`, and vector pipelines), GDAL writes a lightweight `.gdalg.json` file (`type: "gdal_streamed_alg"`) storing the pipeline command line (`frmts/gdalg/gdalgdriver.cpp`). Any tool or script opening `mosaic.gdalg.json` via `GDALOpenEx` executes the pipeline lazily on demand, much like a VRT but expressed directly as a CLI pipeline:
+
+```json
+{
+    "type": "gdal_streamed_alg",
+    "command_line": "gdal raster pipeline ! read in.tif ! reproject --dst-crs=EPSG:32632"
+}
+```
+
+::: {.callout-note}
+Just like `.vrt` files, `.gdalg.json` files embed dataset paths and algorithm arguments. Relative input paths default to `relative_paths_relative_to_this_file: true`, making `.gdalg.json` portable across directories, though untrusted `.gdalg.json` files share the same indirect-driver-invocation considerations as VRTs.
+:::
+
+## VSI Virtual Filesystems and Cloud I/O `[Intermediate]`
+
+GDAL's Virtual System Interface (VSI) intercepts POSIX-style I/O calls inside `CPL` (`port/cpl_vsi.h`) and routes byte-range reads, directory listings, and streaming writes across remote object stores, compressed archives, and RAM without modifying driver logic.
+
+| VSI Prefix | Backend & Transport | Primary Use Case & Tuning Options |
+|---|---|---|
+| `/vsicurl/` | HTTP/HTTPS `Range` requests via `libcurl` | Reading COGs, FlatGeobuf, GeoParquet over HTTPS |
+| `/vsis3/` | Amazon S3 & S3-compatible stores (AWS SigV4) | Bucket reads/multipart uploads (`AWS_NO_SIGN_REQUEST=YES` for public buckets) |
+| `/vsigs/` | Google Cloud Storage JSON/XML API | GCS buckets (`GS_NO_SIGN_REQUEST=YES` or ADC/OAuth) |
+| `/vsiaz/` | Azure Blob Storage (plus `/vsiadls/` for ADLS Gen2) | Azure containers and SAS-signed URIs |
+| `/vsizip/` | Random-access ZIP reader (and SOZip seek-optimized ZIP) | Reading `.shp`/`.gpkg`/`.tif` inside `.zip` without unpacking |
+| `/vsimem/` | In-process RAM virtual filesystem | Unit tests, temporary datasets, web-service buffers |
+| `/vsistdout/` | Standard output stream (and `/vsistdin/` for input) | Unix shell pipes (`GeoJSON`, `FlatGeobuf`, `GeoJSONSeq`) |
+
+VSI handlers compose cleanly from right to left (outer container to inner file). For example, `/vsizip//vsicurl/https://example.org/data.sozip/roads.gpkg` issues HTTP `Range` requests against a remote Seek-Optimized ZIP (SOZip) archive and seeks directly to `roads.gpkg` without downloading the entire archive. For large S3/GCS/HTTPS directories containing thousands of sibling files, always set `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` (or `CPL_VSIL_CURL_ALLOWED_EXTENSIONS=.tif,.ovr`) so GDAL does not issue costly `ListObjects` or `PROPFIND` requests probing for `.aux.xml`, `.tfw`, or `.ovr` sidecars.
+
+## Virtual Mosaics: VRT, GTI, and STACIT `[Intermediate]`
+
+When managing collections of hundreds to millions of raster tiles, GDAL offers three tiers of virtual mosaicking:
+
+1. **VRT (`VRT` -- GDAL Virtual Format):** An XML descriptor (`gdal raster mosaic --of=VRT` or `gdalbuildvrt`) listing source tiles, band mappings, pixel functions, or warped transforms. VRT excels for small-to-medium mosaics (up to a few thousand sources) and custom band algebra, but opening a single XML file with 100,000 `<SimpleSource>` entries becomes CPU- and memory-bound because GDAL parses the entire XML DOM upfront.
+2. **GTI (`GTI` -- GDAL Tile Index, added in GDAL 3.9):** Replaces monolithic XML with any OGR vector layer (especially a spatially indexed GeoPackage or FlatGeobuf created by `gdal raster index` / `gdaltindex`). When a reader requests a spatial window, GTI runs a fast R-tree spatial query against the vector index and opens *only* the intersecting raster tiles. GTI scales effortlessly to hundreds of thousands of scenes and supports `gdal driver gti` helpers.
+3. **STACIT (`STACIT` -- Spatio-Temporal Asset Catalog Items):** Reads a STAC Item Collection JSON document or STAC API `/search` endpoint directly, sorting assets by cloud cover or timestamp and assembling an on-the-fly mosaic (often backed internally by GTI/VRT) over `/vsicurl/` or `/vsis3/`.
+
+## Python Ecosystem: `osgeo` vs `rasterio` and `pyogrio` `[Intermediate]`
+
+Python practitioners interact with GDAL through two distinct ecosystems:
+
+- **`osgeo` (`osgeo.gdal`, `osgeo.ogr`, `osgeo.osr`, `osgeo_utils`):** The official SWIG-generated bindings shipped with GDAL (`swig/python/`). `osgeo` exposes 100% of GDAL's C API surface--including multidimensional `GDALMDArray` (`RFC 75`), `gdal.Algorithm` (`RFC 104`), `OGRLayer.GetArrowStreamAsPyArrow()` (`RFC 86`), VSI file callbacks (`gdal.VSIFOpenL`), and full `GDALDriver` creation options--with zero lag behind new GDAL releases.
+- **`rasterio` and `pyogrio` (with `GeoPandas`):** Pythonic Cython wrappers compiled against `libgdal`. `rasterio` provides context managers, NumPy-first `dataset.read()` slices, affine objects, and windowed I/O; `pyogrio` uses GDAL's `OGRLayer::GetArrowStream` C Stream interface (and fast Cython feature loops) to load vector layers into `GeoPandas` `GeoDataFrame` objects an order of magnitude faster than row-by-row `fiona` or legacy SWIG loops.
+
+If you use `osgeo` directly, adopt three mandatory practices:
+
+```python
+from osgeo import gdal, ogr
+
+# 1. Opt into Python exceptions (default behavior emits warnings/None in older code)
+gdal.UseExceptions()
+ogr.UseExceptions()
+
+# 2. Scope configuration options safely with gdal.config_options()
+with gdal.config_options({
+    "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+    "GDAL_HTTP_MULTIRANGE": "YES",
+}):
+    with gdal.OpenEx("/vsicurl/https://example.org/scene.tif", gdal.OF_RASTER) as ds:
+        arr = ds.ReadAsArray(0, 0, 512, 512)
+
+# 3. Use Arrow streams in OGR for high-throughput vector analytics (RFC 86)
+with gdal.OpenEx("roads.gpkg", gdal.OF_VECTOR) as vds:
+    layer = vds.GetLayer(0)
+    stream = layer.GetArrowStreamAsPyArrow()
+    table = stream.read_all()
+```
+
+Note that `gdal.config_options(...)` sets thread-local options (`CPLSetThreadLocalConfigOption`) inside a context manager and restores prior values cleanly on exit, avoiding global state leaks across concurrent threads.
+
+## Top 10 GDAL User Pitfalls `[Beginner to Intermediate]`
+
+1. **Writing Default Uncompressed Strip `GTiff`:** Running `gdal_translate in.tif out.tif` or `gdal raster convert` without `-co TILED=YES -co COMPRESS=DEFLATE` (or `ZSTD`) produces a strip-oriented, uncompressed GeoTIFF that stalls cloud range reads and bloats storage by 3--10x. Prefer `--of=COG` for final read-only raster products.
+2. **Ignoring `OGR` vs `PROJ` Axis Order (GDAL 3+):** Since GDAL 3.0 (RFC 73 / PROJ 6), `OGRSpatialReference` defaults to `OAMS_AUTHORITY_COMPLIANT`, meaning `EPSG:4326` is `(latitude, longitude)` rather than `(longitude, latitude)`. When feeding `(x, y)` coordinates directly into `OGRCoordinateTransformation`, explicitly call `srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)` unless your caller expects authority axis order.
+3. **Forgetting `gdal.UseExceptions()` in Python:** Historically, `osgeo.gdal` returned `None` or an integer error code on failure while logging to stderr. Calling `gdal.UseExceptions()` (which emits a `FutureWarning` if omitted in GDAL 3.x before becoming mandatory in GDAL 4.0) converts failures into catchable `RuntimeError` exceptions immediately.
+4. **Silent Geometry Loss in `gdal vector concat` (`BUG-008`):** As documented in @sec-app-bugs (`OSGeo/gdal#15670`), concatenating layers whose geometry column names differ (e.g., `geom` vs `wkb_geometry`) with `gdal vector concat` can silently drop geometries from mismatched layers. Normalize geometry column names explicitly or verify output geometry counts until fixed upstream.
+5. **Untrusted `VRT` Python Pixel Functions (`GDAL_VRT_ENABLE_PYTHON`):** Embedded `<PixelFunctionCode>` in `.vrt` files executes arbitrary Python if `GDAL_VRT_ENABLE_PYTHON=YES`. GDAL defaults to `TRUSTED_MODULES` (requiring explicit `GDAL_VRT_PYTHON_TRUSTED_MODULES`), and production services ingesting untrusted VRTs should force `GDAL_VRT_ENABLE_PYTHON=NO` (`frmts/vrt/vrtderivedrasterband.cpp`).
+6. **Silent Failure Opening SQLite/GeoPackage Over `/vsicurl/` (`BUG-010`):** Opening certain remote SQLite databases over `/vsicurl/` can fail without propagating a clear `CPLError` diagnostic (`OSGeo/gdal#15784`). Test remote SQLite access with `CPL_DEBUG=ON` or prefer cloud-native `FlatGeobuf` / `GeoParquet` for HTTP range reads.
+7. **Overlooking `AREA_OR_POINT=Point` Half-Pixel Shifts:** DEM formats or GeoTIFFs tagged `AREA_OR_POINT=Point` represent sample centers rather than pixel-area corners (`BUG-016`). Converting blindly between point-registered and area-registered grids without checking `gdalinfo` metadata introduces a systematic half-pixel offset.
+8. **Tiny Default `GDAL_CACHEMAX` and Single-Threaded Warps:** Leaving `GDAL_CACHEMAX` at 5% of RAM (or small explicit limits) and omitting `-wo NUM_THREADS=ALL_CPUS` / `-co NUM_THREADS=ALL_CPUS` turns multi-gigabyte `gdalwarp` and COG compression jobs into disk-thrashing bottlenecks.
+9. **Using `ESRI Shapefile` as an Interchange Format:** Writing `Shapefile` silently truncates column names at 10 characters, strips timezone offsets from timestamps, lacks `Int64` and `NULL` boolean fidelity, caps `.shp`/`.dbf` components at 2 GB, and mixes single/multi-part geometry expectations. Use `GPKG` for mutable local SQL or `Parquet`/`FlatGeobuf` for immutable interchange.
+10. **Cloud Directory Probing Storms:** Opening `/vsicurl/` or `/vsis3/` datasets without `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR` causes GDAL to fetch full directory listings to look for `.aux.xml` and worldfiles, turning a 5 ms header read into seconds of HTTP latency and S3 `LIST` charges.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Report discrepancies between `gdal raster`/`gdal vector` subcommands and classic `gdalwarp`/`ogr2ogr` behavior (including edge cases like `BUG-008` in `gdal vector concat`) with minimal reproducible datasets.
+- Improve format-specific cookbook examples in `doc/source/programs/` and `doc/source/user/` showing real-world `gdal pipeline` and `.gdalg.json` workflows.
+- Document cloud-tuning defaults (`GDAL_DISABLE_READDIR_ON_OPEN`, `CPL_VSIL_CURL_CACHE_SIZE`, `VSI_CACHE`) with benchmark numbers across S3, GCS, and Azure Blob Storage.
+- Audit third-party tutorials and AI-generated snippets for deprecated GDAL 2.x patterns (e.g., missing `UseExceptions()` or `EPSG:4326` axis-order bugs) and propose clean GDAL 3.13 replacements.
+
+### Contribution Topics for Developers
+
+- Implement missing subcommands or pipeline interoperability in `apps/gdalalg_*` so every common `gdal_calc` / `gdal_fillnodata` / `ogrtindex` workflow works cleanly inside `gdal pipeline` and `.gdalg.json`.
+- Fix `BUG-008` (`OSGeo/gdal#15670`) by mapping single-geometry-column inputs cleanly onto the target geometry column in `apps/gdalalg_vector_concat.cpp` and adding `pytest` regression coverage.
+- Fix `BUG-010` (`OSGeo/gdal#15784`) by surfacing underlying `/vsicurl/` VFS error diagnostics when SQLite open fails.
+- Expand `OGRLayer::GetArrowStream` native fast paths (`OLCFastGetArrowStream`) across additional vector drivers to eliminate feature-by-feature marshaling overhead in Python and R.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GDAL 3.13 Official Documentation](https://gdal.org/en/stable/)
+- [GDAL Raster Data Model](https://gdal.org/en/stable/user/raster_data_model.html)
+- [GDAL Vector Data Model](https://gdal.org/en/stable/user/vector_data_model.html)
+- [GDAL Multidimensional Raster Data Model (RFC 75)](https://gdal.org/en/stable/user/multidim_raster_data_model.html)
+- [GDAL Unified `gdal` CLI Documentation](https://gdal.org/en/stable/programs/index.html)
+- [GDAL Virtual File Systems (VSI)](https://gdal.org/en/stable/user/virtual_file_systems.html)
+
+### Wikipedia
+- [GDAL](https://en.wikipedia.org/wiki/GDAL)
+- [GeoTIFF](https://en.wikipedia.org/wiki/GeoTIFF)
+- [GeoPackage](https://en.wikipedia.org/wiki/GeoPackage)
+- [Shapefile](https://en.wikipedia.org/wiki/Shapefile)
+- [Virtual file system](https://en.wikipedia.org/wiki/Virtual_file_system)
+- [Command-line interface](https://en.wikipedia.org/wiki/Command-line_interface)
+
+### YouTube Videos
+- [2025 FOSS4G NA | GDAL's New CLI - Dan Baston](https://www.youtube.com/watch?v=caprt4axc1U)
+- [FOSS4GE 2025 | State of GDAL: what's new in 3.10 and 3.11?](https://www.youtube.com/watch?v=InAo7kGhfYo)
+- [Introduction and Course Overview - Mastering GDAL Tools](https://www.youtube.com/watch?v=72WVyc8Jtz4)
+- [How to use GDAL to convert geospatial raster data and other tips](https://www.youtube.com/watch?v=_lhh9HWIHtA)
+- [Writing a command using ogr2ogr - Mastering GDAL Tools](https://www.youtube.com/watch?v=kv4EA8Se31Q)

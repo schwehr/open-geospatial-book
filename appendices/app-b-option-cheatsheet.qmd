@@ -1,0 +1,176 @@
+# Production PROJ, GEOS & GDAL Cheat Sheet {#sec-app-cheatsheet}
+
+::: {.chapter-meta}
+**Level:** Beginner to Intermediate | **Perspectives:** User / Contributor | **Scope:** Copy-paste presets for PROJ 9.x, GEOS/Shapely 2.x, GDAL 3.13 classic & unified CLIs, and cross-stack debugging
+:::
+
+Copy-paste commands implementing the recommended settings across the full stack (PROJ 9.x, GEOS/Shapely 2.x, classic `gdal_translate`/`ogr2ogr`, and GDAL 3.11–3.13 unified `gdal` CLI).
+
+## PROJ 9.x CRS & Transformation Presets
+
+```bash
+# 1. Inspect CRS WKT2:2019, area of use, and axis order
+projinfo EPSG:4326
+projinfo EPSG:4979   # 3D WGS 84 (lat, lon, ellipsoidal height)
+
+# 2. Discover ranked transformations (late-binding) between two CRSs
+projinfo -s EPSG:4269 -t EPSG:4326 --spatial-test intersects --summary
+
+# 3. Transform coordinates (careful: EPSG:4326 is lat,lon; add --3d or epoch if needed)
+echo "42.3601 -71.0589" | cs2cs EPSG:4326 EPSG:32619
+
+# 4. Run an explicit PROJ pipeline with cct
+echo "-71.0589 42.3601 0.0" | cct +proj=pipeline \
+  +step +proj=unitconvert +xy_in=deg +xy_out=rad \
+  +step +proj=utm +zone=19 +ellps=WGS84
+
+# 5. Compute Karney geodesic distance (m) & azimuths on WGS84
+echo "42.3601 -71.0589 51.5074 -0.1278" | geod -I +ellps=WGS84
+```
+
+## GEOS / Shapely 2.x Presets (Python)
+
+```python
+import shapely
+from shapely import box, prepare, make_valid, set_precision
+
+# 1. Prepare a complex polygon once before 100k+ point-in-polygon checks (10-100x faster)
+aoi = shapely.from_wkt("POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0))")
+prepare(aoi)
+mask = shapely.contains(aoi, points_array)  # vectorized ufunc
+
+# 2. Repair invalid self-intersecting rings deterministically
+fixed_structure = make_valid(bad_geom, method="structure", keep_collapsed=False)
+
+# 3. Snap coordinates to fixed millimeter/centimeter grid before OverlayNG
+snapped = set_precision(geom, grid_size=1e-3)
+```
+
+## GDAL 3.13 Raster Presets (Classic & Unified CLI)
+
+```bash
+# 1. General / scientific lossless COG (ZSTD + auto predictor)
+gdal_translate input.tif output_cog.tif -of COG \
+  -co COMPRESS=ZSTD -co PREDICTOR=YES -co LEVEL=9 \
+  -co BLOCKSIZE=512 -co OVERVIEWS=AUTO -co OVERVIEW_RESAMPLING=AVERAGE \
+  -co SPARSE_OK=TRUE -co BIGTIFF=IF_SAFER -co NUM_THREADS=ALL_CPUS
+
+# Equivalent unified GDAL 3.13 CLI:
+gdal raster convert input.tif output_cog.tif --of COG \
+  --co COMPRESS=ZSTD --co PREDICTOR=YES --co LEVEL=9 \
+  --co BLOCKSIZE=512 --co OVERVIEWS=AUTO --co SPARSE_OK=TRUE --co NUM_THREADS=ALL_CPUS
+
+# 2. Maximum legacy compatibility COG (DEFLATE)
+gdal_translate input.tif output_deflate_cog.tif -of COG \
+  -co COMPRESS=DEFLATE -co PREDICTOR=YES -co LEVEL=6 \
+  -co BLOCKSIZE=512 -co OVERVIEWS=AUTO -co BIGTIFF=IF_SAFER -co NUM_THREADS=ALL_CPUS
+
+# 3. Near-lossless float DEM COG (LERC, 1 cm error bound)
+gdal_translate dem.tif dem_lerc_cog.tif -of COG \
+  -co COMPRESS=LERC -co MAX_Z_ERROR=0.01 -co BLOCKSIZE=512 \
+  -co OVERVIEWS=AUTO -co BIGTIFF=IF_SAFER -co NUM_THREADS=ALL_CPUS
+
+# 4. Visual RGB aerial/satellite COG (WEBP + alpha)
+gdal_translate rgb.tif rgb_webp_cog.tif -of COG \
+  -co COMPRESS=WEBP -co QUALITY=85 -co ADD_ALPHA=YES \
+  -co BLOCKSIZE=512 -co OVERVIEWS=AUTO -co NUM_THREADS=ALL_CPUS
+
+# 5. Working/mutable GeoTIFF (never ship default strip layout!)
+gdal_translate input.tif work.tif -of GTiff \
+  -co TILED=YES -co BLOCKXSIZE=512 -co BLOCKYSIZE=512 \
+  -co COMPRESS=ZSTD -co PREDICTOR=2 -co ZSTD_LEVEL=9 \
+  -co BIGTIFF=IF_SAFER -co SPARSE_OK=TRUE -co NUM_THREADS=ALL_CPUS
+
+# 6. Zarr v3 cloud-native cube
+gdal_translate input.nc cube.zarr -of Zarr \
+  -co FORMAT=ZARR_V3 -co COMPRESS=ZSTD -co CONSOLIDATED_METADATA=YES
+
+# 7. CF-compliant NetCDF-4 archive with checksums
+gdal_translate input.tif out.nc -of netCDF \
+  -co FORMAT=NC4 -co COMPRESS=DEFLATE -co ZLEVEL=5 \
+  -co SHUFFLE=YES -co FLETCHER32=YES
+
+# 8. Open-source JPEG 2000 (lossless)
+gdal_translate input.tif out.jp2 -of JP2OpenJPEG \
+  -co CODEC=JP2 -co REVERSIBLE=YES -co QUALITY=100 \
+  -co GMLJP2=YES -co GEOJP2=YES -co NUM_THREADS=ALL_CPUS
+```
+
+## GDAL 3.13 Vector Presets
+
+```bash
+# 1. Portable GeoPackage (fast bulk load + O(1) counts + R-tree)
+ogr2ogr -f GPKG out.gpkg input.shp -gt 65536 \
+  -lco SPATIAL_INDEX=YES -lco ADD_GPKG_OGR_CONTENTS=YES \
+  -lco FID=fid -lco GEOMETRY_NAME=geom -lco PRECISION=YES
+
+# 2. Cloud-native GeoParquet (ZSTD + covering bbox + bbox sort)
+ogr2ogr -f Parquet out.parquet input.gpkg \
+  -lco COMPRESSION=ZSTD -lco GEOMETRY_ENCODING=WKB \
+  -lco WRITE_COVERING_BBOX=YES -lco SORT_BY_BBOX=YES \
+  -lco ROW_GROUP_SIZE=131072
+
+# 3. PostGIS bulk load (COPY protocol + GiST index)
+ogr2ogr -f PostgreSQL "PG:dbname=gis host=localhost" input.gpkg \
+  -nln app.features -gt 65536 \
+  -lco GEOMETRY_NAME=geom -lco SPATIAL_INDEX=GIST -lco PRECISION=YES \
+  --config PG_USE_COPY YES
+
+# 4. Single-file cloud/web FlatGeobuf
+ogr2ogr -f FlatGeobuf out.fgb input.gpkg -lco SPATIAL_INDEX=YES
+
+# 5. Open Esri File Geodatabase (MIT OpenFileGDB, no proprietary SDK!)
+ogr2ogr -f OpenFileGDB out.gdb input.gpkg -lco TARGET_ARCGIS_VERSION=ALL
+
+# 6. Human-readable streaming GeoJSONSeq (NDJSON)
+ogr2ogr -f GeoJSONSeq out.geojsonl input.gpkg \
+  -t_srs EPSG:4326 -lco RS=NO -lco COORDINATE_PRECISION=6
+
+# 7. Safe untrusted VRT inspection (disable Python pixel functions)
+GDAL_VRT_ENABLE_PYTHON=NO gdalinfo suspect.vrt
+```
+
+## Cross-Stack Debugging Environment Variables
+
+```bash
+export CPL_DEBUG=ON                 # Verbose GDAL driver/VSI/PROJ/GEOS diagnostics
+export CPL_CURL_VERBOSE=YES         # Trace HTTP range requests & S3/GCS headers
+export PROJ_DEBUG=3                 # Trace PROJ grid lookups & pipeline selection
+export PROJ_NETWORK=ON              # Enable cdn.proj.org grid streaming (disable in air-gapped CI)
+export GDAL_CACHEMAX=512            # 512 MB raster block cache
+export GDAL_VRT_ENABLE_PYTHON=NO    # Harden against untrusted VRT Python pixel funcs
+```
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Test both classic (`gdal_translate`/`ogr2ogr`) and unified (`gdal raster`/`gdal vector`) presets on your datasets and submit reproducible CLI cookbook additions to `OSGeo/gdal` documentation.
+- Report environment-variable interaction edge cases (such as `PROJ_NETWORK=ON` behind corporate proxies or `GDAL_CACHEMAX` tuning on memory-constrained containers).
+- Contribute domain-specific preset snippets (e.g., SAR backscatter, LiDAR hillshades, or hydrographic S-102 grids) via pull requests.
+
+### Contribution Topics for Developers
+
+- Expand `gdal` unified CLI (`apps/gdalalg_*`) parity with legacy flags and add JSON schema validation tests for `.gdalg.json` pipelines.
+- Add diagnostic logging hooks (`CPLDebug` / `proj_log_level`) where silent fallbacks still occur (such as `OSGeo/gdal#15784` SQLite over `/vsicurl/`).
+- Benchmark `OverlayNG` precision-grid and `PreparedGeometry` flags across Shapely, PostGIS, and GDAL OGR SQLite/Geos wrappers.
+
+## References and Learning Resources
+
+### Primary Sources
+- [PROJ Command-Line Utilities](https://proj.org/en/stable/apps/index.html)
+- [Shapely 2.x Reference](https://shapely.readthedocs.io/)
+- [GDAL `gdal_translate` Manual](https://gdal.org/en/stable/programs/gdal_translate.html)
+- [GDAL `ogr2ogr` Manual](https://gdal.org/en/stable/programs/ogr2ogr.html)
+- [GDAL Unified CLI (`gdal` program)](https://gdal.org/en/stable/programs/index.html)
+
+### Wikipedia
+- [Command-line interface](https://en.wikipedia.org/wiki/Command-line_interface)
+- [Zstandard](https://en.wikipedia.org/wiki/Zstandard)
+- [Spatial reference system](https://en.wikipedia.org/wiki/Spatial_reference_system)
+
+### YouTube Videos
+- [2025 FOSS4G NA | GDAL's New CLI - Dan Baston](https://www.youtube.com/watch?v=caprt4axc1U)
+- [Mastering GDAL Tools - Creating Overviews](https://www.youtube.com/watch?v=32rmSG0PCDo)
+- [Scaling Up Data Workflows with Arrow, Parquet, and DuckDB](https://www.youtube.com/watch?v=PtQOcn_Toaw)
+- [Top 10 Shapely Operations in Python (with Real OpenStreetMap Data)](https://www.youtube.com/watch?v=OutYkbfLQ38)

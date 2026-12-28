@@ -1,0 +1,80 @@
+# Preface {.unnumbered}
+
+::: {.chapter-meta}
+**Level:** All Levels (Beginner to Expert) | **Perspectives:** User / Contributor / Maintainer | **Scope:** `OSGeo/PROJ` (9.8–9.9), `libgeos/geos` (3.15–3.16), `OSGeo/gdal` (3.13–3.14), and the 110-metric Format Selection component
+:::
+
+Modern open-source geospatial engineering stands on three foundational C/C++ libraries:
+
+1. **[PROJ](https://github.com/OSGeo/PROJ)** (MIT/X): Coordinate reference systems (ISO 19111 / WKT2:2019), late-binding transformation pipelines, `proj.db`, datum grids, and geodesic algorithms.
+2. **[GEOS](https://github.com/libgeos/geos)** (LGPL-2.1-or-later): Planar computational geometry, Simple Features predicates (`RelateNG`), deterministic overlays (`OverlayNG`), polygon coverages, spatial indexing (`STRtree`/`HPRtree`), and geometry validation/repair.
+3. **[GDAL](https://github.com/OSGeo/gdal)** (MIT/X): Unified raster, vector, and multidimensional data abstraction across 160 raster and 86 vector drivers, block caching, warping, VSI cloud I/O, Apache Arrow streams, and the unified `gdal` CLI.
+
+Together they power QGIS, PostGIS, GeoPandas, Shapely, Rasterio, Pyproj, R `sf`/`terra`, DuckDB Spatial, MapServer, and PDAL. Yet most teams only encounter one slice of one library at a time — treating coordinate shifts, `TopologyException` failures, or slow cloud reads as mysterious black boxes.
+
+This handbook unifies **mathematical and geodetic theory**, **practical CLI and Python/C++ usage**, **upstream contributor internals**, **maintainer governance and ABI/release engineering**, **our complete 110-metric GDAL format-selection evaluation** (Parts V–VII), and **empirical bug/errata tracking** (`BUGS.md` and @sec-app-bugs).
+
+![The Open Geospatial Stack Architecture: PROJ, GEOS, and GDAL](figures/fig11_stack_architecture.png){fig-alt='Layered architecture diagram connecting OS/storage substrate, PROJ/GEOS/GDAL core libraries, language bindings, and downstream GIS applications.'}
+
+## How to Use This Handbook by Level & Perspective
+
+Every Part and Chapter declares its **difficulty level** (`Beginner`, `Intermediate`, `Advanced`, `Expert`) and **target perspectives** (`User`, `Contributor`, `Maintainer`):
+
+| Reading Path | Recommended Parts & Chapters | Goal |
+|---|---|---|
+| **Beginner User** | Part I (Ch. 1, 3 intro) -> PROJ User (@sec-proj-user) -> GEOS User (@sec-geos-user) -> GDAL User (@sec-gdal-user) -> Format Conclusion (@sec-conclusion) & @sec-app-cheatsheet | Run safe CLI/Python workflows, avoid CRS/topology/format traps, and pick winning formats (`COG`, `GTiff`, `Zarr`, `GPKG`, `Parquet`). |
+| **Intermediate Practitioner** | Part I (Ch. 2–4) -> Parts V–VII (Format Selection) -> Cross-Stack Integration (@sec-stack-integration) | Understand floating-point limits, resampling aliasing, DE-9IM, late-binding datums, and end-to-end cloud pipelines. |
+| **Open-Source Contributor** | PROJ Contributor (@sec-proj-contributor) -> GEOS Contributor (@sec-geos-contributor) -> GDAL Internals & Contributing (@sec-gdal-internals, @sec-gdal-contributor) -> @sec-contributor-maintainer-playbook | Build with CMake/Ninja/ASan, navigate C/C++ APIs, write drivers/algorithms/tests/fuzzers, and ship clean upstream PRs. |
+| **Maintainer & Packager** | PROJ/GEOS/GDAL Maintainer chapters -> Dependencies & Licensing (@sec-dependencies) -> Packaging & Stewardship (@sec-packaging-ecosystem, @sec-contributor-maintainer-playbook) -> @sec-app-bugs | Manage PSC/RFC governance, ABI stability, JTS/`proj.db` syncs, OSS-Fuzz/CVE triage, and `conda-forge`/PyPI/distro builds. |
+
+## Embedded Format-Selection Component (Parts V–VII)
+
+Parts V–VII preserve and extend the complete **Picking the Right GDAL Format** empirical study covering **all 160 official GDAL 3.13 raster drivers**, **all 86 official GDAL 3.13 vector drivers**, and **15 dual-mode drivers** across **110 explicit metrics** (`R01`–`R55`, `V01`–`V55`), 46+ dependencies, and 378,000+ LOC of `schwehr/gdal-autotest2` evidence:
+
+| Track | # Evaluated | Tier S ($\ge 80$) | Top 3 Drivers (General-Purpose) |
+|---|---:|---:|---|
+| **Raster** | 160 | 3 | `COG` (87.5), `GTiff` (85.3), `Zarr` (84.0) |
+| **Vector** | 86 | 1 | `GPKG` (86.6), `PostgreSQL` (79.3), `Parquet` (78.5) |
+| **Dual-Mode (R+V)** | 15 | 1 | `GPKG` (82.2), `SQLite` (69.0), `OpenFileGDB` (68.6) |
+
+::: {.callout-important}
+**Strict Closed-Source / AGPL / BSL / SSPL Policy (`AGENTS.md` §2):** While `OSGeo/PROJ` (MIT/X), `libgeos/geos` (LGPL-2.1+), and `OSGeo/gdal` core (MIT/X) are OSI-approved open source and inspected directly from scratch clones, **zero source code was inspected** for closed-source SDKs or restrictive/source-available software (**Kakadu**, **ECW**, **MrSID**, **Grok AGPL-3.0**, **Esri FileGDB SDK**, **Oracle OCI**, **ODA/Teigha**, **Informix**, **SAP HANA**, **EUMETSAT MSG**, **MongoDB SSPL**).
+:::
+
+## Bugs, Errata & Governance
+
+Every user prompt, rubric decision, and verification pass is logged in append-only JSONL inside `LEDGER.md`. Every verified bug or discrepancy encountered in source code, documentation, papers/standards, Wikipedia articles, or referenced videos is tracked in `BUGS.md` and summarized in @sec-app-bugs.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Test the beginner CLI workflows in Parts II–IV against your local OS (`conda-forge`, Debian/Ubuntu, Homebrew, OSGeo4W) and report platform-specific packaging or documentation discrepancies.
+- Audit `BUGS.md` entries against newly released patch versions of PROJ, GEOS, and GDAL and submit pull requests updating fixed upstream issue statuses.
+- Recommend new domain-specific reading paths or format weight profiles (e.g., Hydrography, Precision Agriculture, Robotics) by opening issues in the handbook repository.
+
+### Contribution Topics for Developers
+
+- Expand `scripts/verify_book.py` with automated execution tests for all code snippets (`projinfo`, `cs2cs`, `gdal`, `pyproj`, `shapely`) so CLI examples never drift across releases.
+- Port manual dependency/driver inventory steps in `scripts/build_dataset.py` to pull live metadata directly from `OSGeo/gdal`, `OSGeo/PROJ`, and `libgeos/geos` CI artifacts.
+- Contribute end-to-end cross-stack regression benchmarks (`PROJ` + `GEOS` + `GDAL` + `Arrow`) with reproducible container definitions.
+
+## References and Learning Resources
+
+### Primary Sources
+- [PROJ Official Documentation](https://proj.org/en/stable/) (`https://github.com/OSGeo/PROJ`)
+- [GEOS Official Documentation](https://libgeos.org/) (`https://github.com/libgeos/geos`)
+- [GDAL/OGR Official Documentation (v3.13)](https://gdal.org/en/stable/) (`https://github.com/OSGeo/gdal`)
+- [schwehr/gdal-autotest2 Repository](https://github.com/schwehr/gdal-autotest2)
+
+### Wikipedia
+- [PROJ](https://en.wikipedia.org/wiki/PROJ)
+- [JTS Topology Suite](https://en.wikipedia.org/wiki/JTS_Topology_Suite)
+- [GDAL](https://en.wikipedia.org/wiki/GDAL)
+- [Open Source Geospatial Foundation](https://en.wikipedia.org/wiki/Open_Source_Geospatial_Foundation)
+
+### YouTube Videos
+- [2023 | Introduction to Coordinate Systems - Javier Jimenez Shaw](https://www.youtube.com/watch?v=4OOGVIajt9Y)
+- [2025 FOSS4G NA | GDAL's New CLI - Dan Baston](https://www.youtube.com/watch?v=caprt4axc1U)
+- [FOSS4GE 2025 | State of GDAL: what's new in 3.10 and 3.11?](https://www.youtube.com/watch?v=InAo7kGhfYo)
+- [Introduction and Course Overview - Mastering GDAL Tools](https://www.youtube.com/watch?v=72WVyc8Jtz4)

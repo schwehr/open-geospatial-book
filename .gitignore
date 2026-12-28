@@ -1,0 +1,12 @@
+_book/
+_freeze/
+.quarto/
+__pycache__/
+*.pyc
+.pytest_cache/
+*~
+*.swp
+.DS_Store
+
+/.quarto/
+**/*.quarto_ipynb

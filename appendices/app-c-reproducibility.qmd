@@ -1,0 +1,97 @@
+# Reproducibility, Data Pipeline & Verification {#sec-app-repro}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Advanced | **Perspectives:** Contributor / Maintainer | **Scope:** Repository layout, deterministic scoring pipeline, `verify_book.py` gates, and Quarto HTML/PDF builds
+:::
+
+Every score, chart, ranking table, and driver card in this handbook is produced deterministically from JSON data under `data/` using Python scripts in `scripts/`, while all PROJ, GEOS, and GDAL source/version claims are grounded in local runtime checks and shallow clones of `OSGeo/PROJ`, `libgeos/geos`, and `OSGeo/gdal`.
+
+## Repository Layout
+
+```text
+gdal-which-format/
+|-- AGENTS.md                        # Governance, licensing, BUGS.md, level & contrib rules
+|-- LEDGER.md                        # Append-only JSONL log of prompts & decisions
+|-- BUGS.md                          # Verified bug & errata registry (with upstream links)
+|-- _quarto.yml                      # Quarto book configuration (8 Parts, 30 Ch, 4 App)
+|-- Makefile                         # Convenience build/verify targets (make pdf/html/verify)
+|-- pdf-header.tex                   # LaTeX styling, tcolorbox, headers & table wrapping
+|-- filters/pdf-polish.lua           # Pandoc Lua filter for table code wrapping & .chapter-meta
+|-- references.bib                   # BibTeX primary citations
+|-- references.qmd                   # Dedicated unnumbered Bibliography chapter
+|-- styles.css                       # HTML book theme extensions
+|-- index.qmd                        # Preface & cross-stack reading guide
+|-- chapters/
+|   |-- foundations/01..04-*.qmd     # Part I: Orientation, Math, Geodesy, CompGeom/Signal
+|   |-- proj/01..03-*.qmd            # Part II: PROJ User, Contributor, Maintainer
+|   |-- geos/01..03-*.qmd            # Part III: GEOS User, Contributor, Maintainer
+|   |-- gdal/01..04-*.qmd            # Part IV: GDAL User, Internals, Contributor, Maintainer
+|   |-- formats/01..13-*.qmd         # Parts V-VII: 110-Metric Format Selection Book
+|   `-- ecosystem/01..03-*.qmd       # Part VIII: Integration, Packaging, Stewardship
+|-- appendices/
+|   |-- app-a-full-score-matrix.qmd  # Raw 10-category score matrices
+|   |-- app-b-option-cheatsheet.qmd  # Copy-paste PROJ/GEOS/GDAL presets
+|   |-- app-c-reproducibility.qmd    # Pipeline & verification gates
+|   `-- app-d-bugs-and-errata.qmd    # Rendered summary of BUGS.md
+|-- data/                            # Canonical JSON datasets & verified_videos.json
+|-- figures/fig01..14_*.png          # Publication-grade Matplotlib charts & diagrams
+`-- scripts/
+    |-- build_dataset.py             # Merges runtime GDAL + docs + autotest2 + deps
+    |-- score_drivers.py             # Deterministic 110-metric & dual-mode scorer
+    |-- generate_figures.py          # Matplotlib visualization generator (14 figures)
+    |-- generate_catalog_chapters.py # Generates chapters 02, 04, 08, 11, 12, app-a
+    `-- verify_book.py               # Automated quality, JSONL, URL, video & BUGS checker
+```
+
+## Rebuild & Verify Commands
+
+```bash
+python3 scripts/score_drivers.py
+python3 scripts/generate_figures.py
+python3 scripts/generate_catalog_chapters.py
+python3 scripts/verify_book.py
+quarto render        # Builds _book/index.html and _book/open-geospatial-stack-handbook.pdf
+# Or build PDF-only via: make pdf
+```
+
+## Verification Checks Enforced by `scripts/verify_book.py`
+
+1. Every line in `LEDGER.md`'s ` ```jsonl ` block parses as valid JSON with monotonic `seq`.
+2. `metrics_raster.json` and `metrics_vector.json` each contain **>50 metrics** (55 each).
+3. All **160** raster drivers and **86** vector drivers contain integer 0–5 scores for all 55 metrics and non-empty `option_recommendations`.
+4. Closed-source/AGPL/SSPL drivers carry `source_inspection_prohibited: true`, and zero forbidden SDK source paths appear in analyzed inventories.
+5. Every `.qmd` file (`index.qmd`, `chapters/**/*.qmd`, `appendices/*.qmd`) contains explicit **Level** and **Perspectives** metadata, **Contribution Topics for Users** (3–5 bullets), **Contribution Topics for Developers** (3–5 bullets), and **Primary Sources**, **Wikipedia**, and **YouTube Videos** subsections.
+6. Every referenced image path resolves on disk, every YouTube URL belongs to `data/verified_videos.json` and passes oEmbed HTTP 200, and every English Wikipedia link is verified via the MediaWiki batch query API (rejecting missing or disambiguation pages).
+7. `BUGS.md` exists and contains structured `BUG-NNN` entries across source code, documentation, papers/standards, Wikipedia, and videos with upstream issue links.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Run the rebuild pipeline on a fresh machine or container and report any hidden OS/LaTeX/Python dependencies in `scripts/` or `_quarto.yml`.
+- Verify that every CLI example in the handbook reproduces identically on newer patch releases of PROJ, GEOS, and GDAL.
+- Suggest additional automated sanity checks for `scripts/verify_book.py` (for example, validating BibTeX citation keys).
+
+### Contribution Topics for Developers
+
+- Containerize the full Quarto + TeX Live + GDAL/PROJ/GEOS build environment in a `Dockerfile` or devcontainer for one-command CI reproduction.
+- Extend `scripts/verify_book.py` to execute embedded Python/CLI doctests inside a sandboxed runner.
+- Automate refreshing `BUGS.md` issue statuses (open vs closed) via scheduled GitHub API checks.
+
+## References and Learning Resources
+
+### Primary Sources
+- [Quarto Books Documentation](https://quarto.org/docs/books/)
+- [schwehr/gdal-autotest2](https://github.com/schwehr/gdal-autotest2)
+- [GDAL 3.13 Documentation](https://gdal.org/en/stable/)
+- [PROJ Official Documentation](https://proj.org/en/stable/)
+- [GEOS Official Documentation](https://libgeos.org/)
+
+### Wikipedia
+- [Reproducibility](https://en.wikipedia.org/wiki/Reproducibility)
+- [JSON Lines](https://en.wikipedia.org/wiki/JSON_streaming#Newline-delimited_JSON)
+
+### YouTube Videos
+- [Introduction and Course Overview - Mastering GDAL Tools](https://www.youtube.com/watch?v=72WVyc8Jtz4)
+- [New Tutorial Series: DuckDB for Geospatial](https://www.youtube.com/watch?v=A4TOAdsXsEs)
+- [FOSS4GE 2025 | State of GDAL: what's new in 3.10 and 3.11?](https://www.youtube.com/watch?v=InAo7kGhfYo)

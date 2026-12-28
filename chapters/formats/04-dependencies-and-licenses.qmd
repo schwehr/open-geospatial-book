@@ -1,0 +1,188 @@
+# Dependencies, Supply Chain & Licensing {#sec-dependencies}
+
+::: {.chapter-meta}
+**Level:** Intermediate to Advanced | **Perspectives:** User / Contributor / Maintainer | **Scope:** 46+ upstream GDAL/PROJ/GEOS dependencies, SPDX classes, and OSS-Fuzz posture
+:::
+
+A GDAL driver is only as maintainable, secure, portable, and legally usable as the libraries underneath it. Installing a format plugin can introduce C++ build complexity, gigabytes of transitive packages, recurring memory-safety CVEs, patent pools, or AGPL/commercial licensing obligations.
+
+::: {.callout-warning}
+**Strict No-Source-Inspection Notice:** Closed-source commercial SDKs (Kakadu, ECW, MrSID, Esri FileGDB SDK, Oracle OCI, ODA/Teigha, Informix, SAP HANA, EUMETSAT MSG) and restrictive/non-OSI projects (Grok AGPL-3.0, MongoDB SSPL) were evaluated strictly from public documentation, SPDX/license statements, Wikipedia, and non-SDK test code. Their source code was **not** inspected.
+:::
+
+![License Class Distribution Across Official GDAL 3.13 Drivers](../../figures/fig09_license_distribution.png){fig-alt='Bar chart showing license classes across 160 raster and 86 vector GDAL drivers.'}
+
+```{=latex}
+\begin{landscape}
+\scriptsize
+```
+
+## Complete Dependency Evaluation Table
+
+Scores use the book's 0–5 rubric: **Maint.** (maintenance health & bus factor), **OSS-Fuzz/Sec.** (fuzzing & security posture), **Port.** (cross-platform/ARM64/WASM portability), **Foot.** (runtime binary/RAM footprint; 5 = leanest), **Min.** (dependency minimalism; 5 = standalone).
+
+| Dependency | SPDX License | Class | Source Policy | Maint. | Sec. | Port. | Foot. | Min. | Status | Lock-in Risk |
+|---|---|---|---|---:|---:|---:|---:|---:|---|---|
+| [GDAL Built-in (No External Lib)](https://gdal.org/) | MIT | `permissive` | Open (inspected allowed) | 5 | 5 | 5 | 5 | 5 | Active | None |
+| [libtiff](https://libtiff.gitlab.io/libtiff/) | libtiff (BSD-like permissive) | `permissive` | Open (inspected allowed) | 4 | 4 | 5 | 4 | 4 | Active | None |
+| [libgeotiff](https://github.com/OSGeo/libgeotiff) | MIT | `permissive` | Open (inspected allowed) | 4 | 4 | 5 | 5 | 4 | Active | None |
+| [zlib / libdeflate](https://zlib.net/) | Zlib / MIT | `permissive` | Open (inspected allowed) | 5 | 5 | 5 | 5 | 4 | Active | None |
+| [Zstandard (libzstd)](https://facebook.github.io/zstd/) | BSD-3-Clause | `permissive` | Open (inspected allowed) | 5 | 5 | 5 | 4 | 4 | Active | None |
+| [LERC (Limited Error Raster Compression)](https://github.com/Esri/lerc) | Apache-2.0 | `permissive` | Open (inspected allowed) | 4 | 4 | 5 | 5 | 4 | Active | None |
+| [LZ4](https://lz4.org/) | BSD-2-Clause | `permissive` | Open (inspected allowed) | 5 | 5 | 5 | 5 | 4 | Active | None |
+| [C-Blosc / Blosc2](https://www.blosc.org/) | BSD-3-Clause | `permissive` | Open (inspected allowed) | 4 | 3 | 4 | 4 | 3 | Active | None |
+| [libjpeg / libjpeg-turbo](https://libjpeg-turbo.org/) | IJG / BSD-3-Clause / Zlib | `permissive` | Open (inspected allowed) | 5 | 5 | 5 | 5 | 4 | Active | None |
+| [libpng](http://www.libpng.org/pub/png/libpng.html) | libpng-2.0 | `permissive` | Open (inspected allowed) | 4 | 5 | 5 | 5 | 4 | Active | None |
+| [libwebp](https://developers.google.com/speed/webp) | BSD-3-Clause | `permissive` | Open (inspected allowed) | 5 | 4 | 5 | 4 | 4 | Active | None |
+| [libjxl (JPEG XL)](https://github.com/libjxl/libjxl) | BSD-3-Clause | `permissive` | Open (inspected allowed) | 4 | 4 | 4 | 3 | 3 | Active | None |
+| [libheif](https://github.com/strukturag/libheif) | LGPL-3.0-or-later | `weak_copyleft` | Open (inspected allowed) | 4 | 4 | 3 | 2 | 2 | Active | Moderate (HEVC patents) |
+| [libavif (+ dav1d/aom)](https://github.com/AOMediaCodec/libavif) | BSD-2-Clause | `permissive` | Open (inspected allowed) | 4 | 4 | 4 | 3 | 3 | Active | Low (AOM royalty-free) |
+| [OpenJPEG](https://www.openjpeg.org/) | BSD-2-Clause | `permissive` | Open (inspected allowed) | 4 | 4 | 5 | 4 | 4 | Active | None |
+| [Grok JPEG 2000](https://github.com/GrokImageCompression/grok) | AGPL-3.0-or-later | `restrictive_agpl` | **NO SOURCE** | 3 | 2 | 3 | 3 | 3 | Active | High (AGPL network copyleft) |
+| [Kakadu SDK](https://kakadusoftware.com/) | Proprietary Commercial | `proprietary_closed` | **NO SOURCE** | 4 | 2 | 3 | 3 | 2 | Active (Commercial) | Severe (closed commercial SDK) |
+| [ERDAS ECW/JP2 SDK](https://hexagon.com/) | Proprietary (Hexagon) | `proprietary_closed` | **NO SOURCE** | 3 | 1 | 2 | 2 | 2 | Active (Commercial) | Severe (paid encode OEM license) |
+| [MrSID Decode SDK](https://www.extensis.com/geospatial) | Proprietary (Extensis) | `proprietary_closed` | **NO SOURCE** | 2 | 1 | 2 | 2 | 2 | Legacy/Maintenance | Severe (closed decode-only SDK) |
+| [HDF5 (libhdf5)](https://www.hdfgroup.org/solutions/hdf5/) | BSD-3-Clause | `permissive` | Open (inspected allowed) | 4 | 3 | 3 | 2 | 2 | Active | Low |
+| [netCDF-C](https://www.unidata.ucar.edu/software/netcdf/) | BSD-3-Clause (Unidata) | `permissive` | Open (inspected allowed) | 5 | 3 | 4 | 2 | 2 | Active | Low |
+| [HDF4 (libdf/libmfhdf)](https://www.hdfgroup.org/) | BSD-3-Clause | `permissive` | Open (inspected allowed) | 2 | 2 | 3 | 3 | 3 | Maintenance/Legacy | Low |
+| [CFITSIO](https://heasarc.gsfc.nasa.gov/fitsio/) | CFITSIO (permissive NASA) | `permissive` | Open (inspected allowed) | 4 | 3 | 4 | 4 | 4 | Active | None |
+| [TileDB Embedded](https://tiledb.com/) | MIT | `permissive` | Open (inspected allowed) | 4 | 3 | 3 | 1 | 1 | Active | Low (MIT core, commercial cloud) |
+| [libkea (KEA)](https://github.com/ubarsc/kealib) | MIT | `permissive` | Open (inspected allowed) | 3 | 2 | 3 | 3 | 2 | Active (Niche) | Low |
+| [OpenEXR](https://openexr.com/) | BSD-3-Clause | `permissive` | Open (inspected allowed) | 4 | 4 | 4 | 2 | 2 | Active | None |
+| [SQLite 3](https://www.sqlite.org/) | Public Domain | `permissive` | Open (inspected allowed) | 5 | 5 | 5 | 5 | 5 | Active | None |
+| [libspatialite](https://www.gaia-gis.it/fossil/libspatialite/) | MPL-1.1 / GPL-2.0+ / LGPL-2.1+ | `weak_copyleft` | Open (inspected allowed) | 3 | 3 | 4 | 3 | 2 | Active | None |
+| [PostgreSQL libpq (+ PostGIS)](https://www.postgresql.org/) | PostgreSQL (permissive) / GPL-2.0+ (PostGIS server) | `permissive` | Open (inspected allowed) | 5 | 4 | 5 | 4 | 4 | Active | None |
+| [Apache Arrow & Parquet C++](https://arrow.apache.org/) | Apache-2.0 | `permissive` | Open (inspected allowed) | 5 | 4 | 3 | 1 | 1 | Active | None |
+| [ADBC Driver Manager](https://arrow.apache.org/adbc/) | Apache-2.0 | `permissive` | Open (inspected allowed) | 4 | 3 | 3 | 2 | 2 | Active | None |
+| [libcurl](https://curl.se/libcurl/) | curl (MIT-like) | `permissive` | Open (inspected allowed) | 5 | 5 | 5 | 4 | 4 | Active | None |
+| [libxml2](https://gitlab.gnome.org/GNOME/libxml2) | MIT | `permissive` | Open (inspected allowed) | 4 | 4 | 4 | 3 | 3 | Active | None |
+| [libexpat](https://libexpat.github.io/) | MIT | `permissive` | Open (inspected allowed) | 5 | 5 | 5 | 5 | 4 | Active | None |
+| [Apache Xerces-C++](https://xerces.apache.org/xerces-c/) | Apache-2.0 | `permissive` | Open (inspected allowed) | 3 | 3 | 3 | 2 | 2 | Maintenance | None |
+| [json-c](https://github.com/json-c/json-c) | MIT | `permissive` | Open (inspected allowed) | 4 | 4 | 5 | 5 | 5 | Active | None |
+| [libkml](https://github.com/libkml/libkml) | BSD-3-Clause | `permissive` | Open (inspected allowed) | 2 | 2 | 3 | 3 | 2 | Low Maintenance | Low |
+| [GEOS](https://libgeos.org/) | LGPL-2.1-or-later | `weak_copyleft` | Open (inspected allowed) | 5 | 4 | 4 | 3 | 3 | Active | None |
+| [PROJ](https://proj.org/) | MIT | `permissive` | Open (inspected allowed) | 5 | 4 | 4 | 4 | 4 | Active | None |
+| [Esri FileGDB API SDK](https://gdal.org/en/stable/drivers/vector/filegdb.html) | Proprietary (Esri) | `proprietary_closed` | **NO SOURCE** | 1 | 1 | 1 | 2 | 1 | Deprecated/Superseded | Severe (closed SDK superseded by OpenFileGDB) |
+| [Oracle Instant Client (OCI)](https://www.oracle.com/database/technologies/instant-client.html) | Proprietary (Oracle) | `proprietary_closed` | **NO SOURCE** | 3 | 1 | 2 | 1 | 1 | Active (Commercial) | Severe (Oracle commercial DB) |
+| [ODA Drawings SDK (Teigha)](https://www.opendesign.com/) | Proprietary Commercial (ODA) | `proprietary_closed` | **NO SOURCE** | 3 | 1 | 2 | 1 | 1 | Active (Commercial) | Severe (paid ODA membership) |
+| [unixODBC / iODBC / SQL Server ODBC](https://www.unixodbc.org/) | LGPL-2.1+ (unixODBC) / Proprietary (MS ODBC) | `weak_copyleft` | Open (inspected allowed) | 3 | 2 | 3 | 3 | 2 | Active | Moderate (driver config) |
+| [libmysqlclient / MariaDB Connector/C](https://mariadb.com/) | GPL-2.0 / LGPL-2.1 | `copyleft_gpl` | Open (inspected allowed) | 4 | 3 | 4 | 3 | 3 | Active | Low |
+| [mongo-cxx-driver](https://www.mongodb.com/) | Apache-2.0 (driver) / SSPL (server) | `restrictive_agpl` | **NO SOURCE** | 4 | 2 | 3 | 2 | 2 | Active | High (SSPL server) |
+| [Poppler / PDFium / PoDoFo](https://poppler.freedesktop.org/) | GPL-2.0/3.0 (Poppler) \| BSD-3 (PDFium) \| LGPL-2.0+ (PoDoFo) | `copyleft_gpl` | Open (inspected allowed) | 4 | 4 | 3 | 2 | 2 | Active | Low |
+| [Basis Universal](https://github.com/BinomialLLC/basis_universal) | Apache-2.0 | `permissive` | Open (inspected allowed) | 4 | 2 | 4 | 3 | 3 | Active | None |
+| [Crunch (crnlib)](https://github.com/richgel999/crunch) | Public Domain / Unlicense-style | `permissive` | Open (inspected allowed) | 1 | 1 | 3 | 4 | 4 | Maintenance/Stagnant | None |
+| [libgta](https://marlam.de/gta/) | LGPL-2.1-or-later | `weak_copyleft` | Open (inspected allowed) | 2 | 1 | 3 | 4 | 4 | Low Maintenance | None |
+| [libOpenDRIVE](https://github.com/pageldev/libOpenDRIVE) | Apache-2.0 | `permissive` | Open (inspected allowed) | 3 | 2 | 4 | 4 | 3 | Active (Niche) | None |
+| [GRASS GIS (gdal-grass plugin)](https://grass.osgeo.org/) | GPL-2.0-or-later | `copyleft_gpl` | Open (inspected allowed) | 4 | 2 | 3 | 1 | 1 | Active | Low |
+| [FreeXL](https://www.gaia-gis.it/fossil/freexl/) | MPL-1.1 / GPL-2.0+ / LGPL-2.1+ | `weak_copyleft` | Open (inspected allowed) | 3 | 3 | 4 | 4 | 4 | Maintenance | None |
+| [IBM Informix DataBlade SDK](https://gdal.org/en/stable/drivers/vector/idb.html) | Proprietary (IBM) | `proprietary_closed` | **NO SOURCE** | 1 | 1 | 1 | 1 | 1 | Legacy/Niche | Severe (IBM commercial DB) |
+| [EUMETSAT Wavelet Transform / MSG](https://gdal.org/en/stable/drivers/raster/msg.html) | EUMETSAT Public/Restricted | `proprietary_closed` | **NO SOURCE** | 2 | 1 | 2 | 3 | 2 | Legacy/Niche | High (vendor terms) |
+| [SAP HANA ODBC / odbc-cpp-wrapper](https://gdal.org/en/stable/drivers/vector/hana.html) | Apache-2.0 (wrapper) / Proprietary (SAP HANA) | `proprietary_closed` | **NO SOURCE** | 3 | 1 | 2 | 2 | 1 | Active (Commercial) | Severe (commercial DB) |
+| [Built-in / Minimal Binary Encoders (FlatBuffers, PBF)](https://flatbuffers.dev/) | Apache-2.0 / MIT | `permissive` | Open (inspected allowed) | 5 | 5 | 5 | 5 | 4 | Active | None |
+
+```{=latex}
+\end{landscape}
+```
+
+## Key Engineering Takeaways
+
+- **Permissive workhorses dominate Tier S & A:** `libtiff`, `libgeotiff`, `zlib`/`libdeflate`, `zstd`, `lerc`, `sqlite3` (Public Domain), `libpq`, `json-c`, `proj`, and `apache-arrow`/`parquet` are all OSI-approved permissive libraries with strong multi-organization maintenance.
+- **Watch the GPL/LGPL/AGPL distinction:** `libpq` is permissive while **PostGIS server** is GPL-2.0+. `OpenJPEG` is BSD-2-Clause, whereas **Grok** is AGPL-3.0-or-later (triggering network-service copyleft). **Poppler** (GPL) vs **PDFium** (BSD-3) vs **PoDoFo** (LGPL) give the `PDF` driver very different legal footprints depending on build backend.
+- **Heavy modern dependencies carry real costs:** `Apache Arrow/Parquet C++` and `TileDB Embedded` are both permissively licensed and technically superb, yet add substantial C++ build times and binary size (tens of MB) — plan container images and edge deployments accordingly.
+- **Legacy commercial SDKs are shrinking in value:** Esri's closed `FileGDB` SDK is effectively superseded by GDAL's built-in MIT-licensed clean-room `OpenFileGDB`. Proprietary wavelet SDKs (`ECW`, `MrSID`, `Kakadu`) impose severe lock-in compared to modern open `COG` + `ZSTD`/`LERC`/`WEBP`/`JPEG`/`OpenJPEG`.
+
+## Notes by Dependency
+
+- **GDAL Built-in (No External Lib)** (`MIT`): Ships inside core GDAL with MIT/X license; zero extra packaging risk.
+- **libtiff** (`libtiff (BSD-like permissive)`): Core backbone of GTiff/COG; GDAL also bundles an internal copy; heavily fuzzed in OSS-Fuzz though legacy C parser has periodic CVEs patched promptly.
+- **libgeotiff** (`MIT`): OGC GeoTIFF GeoKey encoding/decoding maintained by OSGeo; small, mature, relies on PROJ and libtiff.
+- **zlib / libdeflate** (`Zlib / MIT`): Universal DEFLATE codec; libdeflate delivers 2-4x faster compression/decompression with MIT license.
+- **Zstandard (libzstd)** (`BSD-3-Clause`): Modern default lossless codec across GeoTIFF, COG, Zarr, GeoParquet, and TileDB; exceptional speed/ratio Pareto frontier.
+- **LERC (Limited Error Raster Compression)** (`Apache-2.0`): Open-sourced by Esri under Apache-2.0; excels at DEMs and float rasters with strict MAX_Z_ERROR bound and bit-mask support.
+- **LZ4** (`BSD-2-Clause`): Ultra-fast lossless codec ideal for Zarr, TileDB, and scratch GeoTIFFs where CPU throughput dominates disk cost.
+- **C-Blosc / Blosc2** (`BSD-3-Clause`): Meta-compressor combining shuffle/bitshuffle with LZ4/ZSTD; central to Zarr scientific arrays.
+- **libjpeg / libjpeg-turbo** (`IJG / BSD-3-Clause / Zlib`): SIMD-accelerated JPEG codec; patent-free, ubiquitous, rock-solid.
+- **libpng** (`libpng-2.0`): Reference PNG implementation; per-chunk CRC32 integrity; heavily fuzzed and stable.
+- **libwebp** (`BSD-3-Clause`): Strong web imagery codec (lossy+lossless+alpha); note historical CVE-2023-4863 Huffman overflow drove rapid patching and stronger fuzzing.
+- **libjxl (JPEG XL)** (`BSD-3-Clause`): Next-gen royalty-free codec supporting lossless JPEG recompression, HDR, 16/32-bit, float; heavier C++ build and evolving browser adoption.
+- **libheif** (`LGPL-3.0-or-later`): Container library for HEIF/AVIF; depends on external codecs (libx265 GPL/patents vs libaom/dav1d BSD/royalty-free).
+- **libavif (+ dav1d/aom)** (`BSD-2-Clause`): Royalty-free AV1 still-image encoding/decoding; fast decode via dav1d, slower encode; great for web imagery.
+- **OpenJPEG** (`BSD-2-Clause`): Official open-source JPEG 2000 reference codec (ISO/IEC 15444-5); permissive BSD license; historically slower than Kakadu/HTJ2K but safe and widely shipped.
+- **Grok JPEG 2000** (`AGPL-3.0-or-later`): High-performance JPEG 2000 / HTJ2K fork of OpenJPEG under AGPL-3.0. Source code NOT inspected per project policy.
+- **Kakadu SDK** (`Proprietary Commercial`): Industry benchmark speed for JPEG 2000 & HTJ2K. Closed-source commercial license; C++ exceptions required; NOT inspected in source. Evaluated strictly from public docs and gdal-autotest2 test suites.
+- **ERDAS ECW/JP2 SDK** (`Proprietary (Hexagon)`): Read-only redistribution permitted under EULA; write/compression requires commercial license key. Source NOT inspected.
+- **MrSID Decode SDK** (`Proprietary (Extensis)`): Decode-only SDK under proprietary EULA; no open encoder; aging binary distribution. Source NOT inspected.
+- **HDF5 (libhdf5)** (`BSD-3-Clause`): Mature hierarchical N-D scientific format; large complex C library, historically weak on HTTP range reads and multi-threaded writes without HSDS/Virtual Zarr.
+- **netCDF-C** (`BSD-3-Clause (Unidata)`): Gold-standard climate/ocean/atmosphere library; netCDF-4 builds on HDF5 + zlib/libcurl; strong CF conventions governance.
+- **HDF4 (libdf/libmfhdf)** (`BSD-3-Clause`): Legacy predecessor to HDF5 (MODIS/ASTER archives); keep for read-only archive access, avoid for new data.
+- **CFITSIO** (`CFITSIO (permissive NASA)`): NASA HEASARC library for astronomy FITS images and binary tables.
+- **TileDB Embedded** (`MIT`): Powerful dense/sparse array engine under MIT; heavy C++ dependency graph and larger build footprint; supports S3/GCS/Azure natively.
+- **libkea (KEA)** (`MIT`): HDF5-based raster format with strong RAT support; niche adoption outside remote-sensing research (RSGISLib).
+- **OpenEXR** (`BSD-3-Clause`): Academy Software Foundation HDR float16/float32 image library; niche for GIS (graphics/rendering).
+- **SQLite 3** (`Public Domain`): Arguably the most thoroughly tested software library on Earth; public domain, single-file ACID DB, backbone of GeoPackage & MBTiles.
+- **libspatialite** (`MPL-1.1 / GPL-2.0+ / LGPL-2.1+`): Adds rich OGC spatial SQL functions to SQLite; brings GEOS/PROJ/libxml2/freexl deps; note GPKG uses simpler spec and optional SpatiaLite.
+- **PostgreSQL libpq (+ PostGIS)** (`PostgreSQL (permissive) / GPL-2.0+ (PostGIS server)`): Client library libpq is permissive BSD-like; PostGIS server extension is GPL-2.0+. Gold standard multi-user spatial RDBMS.
+- **Apache Arrow & Parquet C++** (`Apache-2.0`): Modern columnar lakehouse backbone (GeoParquet, GeoArrow, Feather); Apache-2.0, massive momentum, but heavy C++ build time and binary size.
+- **ADBC Driver Manager** (`Apache-2.0`): Arrow Database Connectivity for zero-copy columnar DB reads (BigQuery, DuckDB, Flight SQL, PostgreSQL).
+- **libcurl** (`curl (MIT-like)`): Rock-solid HTTP/HTTPS/HTTP2/TLS transfer backbone for GDAL /vsicurl/, /vsis3/, OAPIF, WMS/WMTS/WFS, STAC.
+- **libxml2** (`MIT`): XML/XPath/schema validation for GML/KML/WMS/CSW/PDS4; complex parser attack surface requiring strict entity/XXE disabling.
+- **libexpat** (`MIT`): Streaming SAX XML parser for GPX/GML/KML/GeoRSS; lean, mature, heavily fuzzed.
+- **Apache Xerces-C++** (`Apache-2.0`): Required for GMLAS/NAS/Interlis XSD validation; heavy C++ library with slower cadence.
+- **json-c** (`MIT`): Tiny C JSON library (often vendored inside GDAL) powering GeoJSON, GeoJSONSeq, JSONFG, STAC.
+- **libkml** (`BSD-3-Clause`): Powers LIBKML (read/write KML/KMZ); aging C++ codebase forked from Google, infrequent releases.
+- **GEOS** (`LGPL-2.1-or-later`): Computational geometry engine (validity, buffers, overlays, spatial indexing); used across GDAL, PostGIS, Shapely.
+- **PROJ** (`MIT`): Mandatory core CRS/datum transformation engine (WKT2, EPSG, PROJJSON, dynamic epochs); relies on sqlite3.
+- **Esri FileGDB API SDK** (`Proprietary (Esri)`): Closed-source Esri SDK; largely obsolete now that GDAL's MIT-licensed clean-room OpenFileGDB supports read/write! Source NOT inspected.
+- **Oracle Instant Client (OCI)** (`Proprietary (Oracle)`): Proprietary Oracle client libraries required for OCI & GeoRaster. Source NOT inspected.
+- **ODA Drawings SDK (Teigha)** (`Proprietary Commercial (ODA)`): Required for DWG and DGNv8; commercial membership required. Source NOT inspected.
+- **unixODBC / iODBC / SQL Server ODBC** (`LGPL-2.1+ (unixODBC) / Proprietary (MS ODBC)`): Driver manager plumbing for MSSQLSpatial, ODBC, HANA, PGeo; brittle DSN setup across platforms.
+- **libmysqlclient / MariaDB Connector/C** (`GPL-2.0 / LGPL-2.1`): Connector for MySQL Spatial; MariaDB LGPL connector avoids GPL taint; spatial feature set lags PostGIS.
+- **mongo-cxx-driver** (`Apache-2.0 (driver) / SSPL (server)`): Client driver is Apache-2.0, but MongoDB server uses SSPL (non-OSI source-available). Server source NOT inspected.
+- **Poppler / PDFium / PoDoFo** (`GPL-2.0/3.0 (Poppler) | BSD-3 (PDFium) | LGPL-2.0+ (PoDoFo)`): PDF rasterization backends have very different licenses (GPL Poppler vs BSD PDFium vs LGPL PoDoFo); large parser attack surface.
+- **Basis Universal** (`Apache-2.0`): GPU texture supercompression (BASISU/KTX2); Apache-2.0; niche for 3D rendering rather than analytical GIS.
+- **Crunch (crnlib)** (`Public Domain / Unlicense-style`): Public-domain DXT texture compressor for DDS; aging upstream.
+- **libgta** (`LGPL-2.1-or-later`): Generic Tagged Arrays library; niche scientific array format.
+- **libOpenDRIVE** (`Apache-2.0`): Lightweight Apache-2.0 parser for ASAM OpenDRIVE (XODR) autonomous-driving road networks.
+- **GRASS GIS (gdal-grass plugin)** (`GPL-2.0-or-later`): External plugin repo linking full GRASS runtime; GPL-2.0+; great for GRASS users, heavy coupling for general apps.
+- **FreeXL** (`MPL-1.1 / GPL-2.0+ / LGPL-2.1+`): Legacy binary Excel .xls reader; prefer CSV/GeoPackage/XLSX over XLS.
+- **IBM Informix DataBlade SDK** (`Proprietary (IBM)`): Proprietary IBM Informix SDK. Source NOT inspected.
+- **EUMETSAT Wavelet Transform / MSG** (`EUMETSAT Public/Restricted`): Meteosat Second Generation native reader using EUMETSAT wavelet library with restrictive terms. Source NOT inspected.
+- **SAP HANA ODBC / odbc-cpp-wrapper** (`Apache-2.0 (wrapper) / Proprietary (SAP HANA)`): Open wrapper connecting to proprietary SAP HANA database. Server source NOT inspected.
+- **Built-in / Minimal Binary Encoders (FlatBuffers, PBF)** (`Apache-2.0 / MIT`): GDAL embeds lean FlatBuffers/MVT/OSM PBF parsing directly; fast, bounded, WASM-friendly.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Verify SPDX license headers in packaged GDAL distributions (`conda-forge`, Debian, UbuntuGIS, Homebrew) and report mismatches or missing `PROVENANCE.TXT` attributions.
+- Document real-world build and deployment trade-offs of heavy C++ dependencies (`Arrow`/`Parquet`, `TileDB`, `HDF5`) in container size issues and user guides.
+- Test open-source replacements (`OpenFileGDB` vs `FileGDB`, `COG`/`JP2OpenJPEG` vs `ECW`/`MrSID`/`JP2KAK`) on legacy workflows and report compatibility gaps.
+- Flag abandoned or unmaintained third-party format libraries in downstream issue trackers so maintainers can prioritize deprecation (e.g., RFC 108 style cleanups).
+
+### Contribution Topics for Developers
+
+- Contribute CMake `Find*.cmake` module improvements (`cmake/modules/packages/`) in `OSGeo/gdal` to cleanly detect modern dependency versions across Linux, macOS, and Windows.
+- Write OSS-Fuzz harnesses in `gdal/fuzzers/` for permissive C/C++ format parsers that currently score low on security/fuzzing resilience.
+- Help reduce binary footprint and transitive linkage by supporting modular GDAL plugin builds (`GDAL_ENABLE_DRIVER_*_PLUGIN`) and deferred loading (RFC 96).
+- Patch integer-overflow, out-of-bounds read, and resource-exhaustion bugs surfaced by ASan/UBSan and ClusterFuzz in GDAL's core and open-source driver dependencies.
+
+
+## References and Learning Resources
+
+### Primary Sources
+- [SPDX License List](https://spdx.org/licenses/)
+- [Open Source Initiative Approved Licenses](https://opensource.org/licenses)
+- [GDAL Build Requirements](https://gdal.org/en/stable/development/building_from_source.html)
+- [OSS-Fuzz Continuous Fuzzing](https://google.github.io/oss-fuzz/)
+
+### Wikipedia
+- [Open-source license](https://en.wikipedia.org/wiki/Open-source_license)
+- [GNU Affero General Public License](https://en.wikipedia.org/wiki/GNU_Affero_General_Public_License)
+- [Business Source License](https://en.wikipedia.org/wiki/Business_Source_License)
+- [Software supply chain](https://en.wikipedia.org/wiki/Software_supply_chain)
+
+### YouTube Videos
+- [Every Open Source License Explained in 11 Minutes (MIT, GPL, Apache, AGPL)](https://www.youtube.com/watch?v=SX1VtT2rKs8)
+- [Open-Source License Explained in 5 minutes](https://www.youtube.com/watch?v=MjN-mufsNbQ)
+- [How to Avoid Legal Battles using Open Source Code](https://www.youtube.com/watch?v=MnNi7v2kV9I)
+- [Making Fuzzing Part of Your Software Development Lifecycle](https://www.youtube.com/watch?v=eg7SiXr31Qk)

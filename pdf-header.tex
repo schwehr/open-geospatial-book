@@ -1,0 +1,78 @@
+% PDF rendering configuration for "The Open Geospatial Stack Handbook: PROJ, GEOS, and GDAL"
+\usepackage{microtype}
+\usepackage{pdflscape}
+\usepackage{etoolbox}
+\usepackage{fvextra}
+\usepackage{xurl}
+\usepackage{ragged2e}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+\usepackage{scrlayer-scrpage}
+\usepackage{bookmark}
+
+% Prevent vertical whitespace stretching on short pages
+\raggedbottom
+
+% Remove redundant Roman numeral prefixes on Parts (already titled "Part I:", etc.)
+\renewcommand*{\partformat}{}
+\renewcommand*{\addparttocentry}[2]{\addtocentrydefault{part}{}{#2}}
+
+% Give chapter/section numbers enough room in the ToC so "10. GEOS" never collides
+\RedeclareSectionCommand[tocnumwidth=2.6em]{chapter}
+\RedeclareSectionCommand[tocnumwidth=3.6em]{section}
+
+% Styled teal left-bordered banner for .chapter-meta blocks (matching styles.css)
+\newtcolorbox{chaptermetabox}{
+  enhanced,
+  breakable,
+  colback=teal!5!white,
+  colframe=teal!60!black,
+  leftrule=3pt,
+  toprule=0pt,
+  rightrule=0pt,
+  bottomrule=0pt,
+  arc=2pt,
+  boxsep=4pt,
+  left=8pt,
+  right=8pt,
+  top=4pt,
+  bottom=4pt,
+  fontupper=\small
+}
+
+% Running headers and footers
+\clearpairofpagestyles
+\automark[section]{chapter}
+\ohead{\footnotesize\itshape\headmark}
+\ifoot{\footnotesize\color{gray}The Open Geospatial Stack Handbook: PROJ, GEOS, and GDAL}
+\ofoot{\footnotesize\pagemark}
+\cfoot*[\footnotesize\pagemark]{}
+
+% PDF metadata, bookmarks, and accessible link colors
+\AtBeginDocument{
+  \hypersetup{
+    pdfsubject={Theory, Engineering, Format Selection, Contributing, and Maintaining Across OSGeo/PROJ, libgeos/geos, and OSGeo/gdal},
+    pdfkeywords={GDAL, PROJ, GEOS, GIS, geodesy, computational geometry, GeoTIFF, COG, GeoPackage, GeoParquet, Zarr},
+    bookmarksnumbered=true,
+    bookmarksopen=true,
+    bookmarksopenlevel=1,
+    linkcolor=blue!55!black,
+    urlcolor=blue!60!black,
+    citecolor=teal!60!black
+  }
+}
+
+% Wrap long lines in code blocks so commands never overflow margins
+\DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,breakanywhere,commandchars=\\\{\},fontsize=\footnotesize}
+\RecustomVerbatimEnvironment{verbatim}{Verbatim}{breaklines,breakanywhere,fontsize=\footnotesize}
+
+% Reduce overfull hboxes from long GDAL/PROJ/GEOS identifiers and URLs
+\emergencystretch=3em
+\tolerance=2000
+
+% Compact table typography for dense metric and driver matrices
+\newif\ifinlandscape
+\setlength{\tabcolsep}{4pt}
+\AtBeginEnvironment{landscape}{\inlandscapetrue\setlength{\tabcolsep}{5pt}}
+\AtEndEnvironment{landscape}{\inlandscapefalse}
+\AtBeginEnvironment{longtable}{\ifinlandscape\else\footnotesize\fi}

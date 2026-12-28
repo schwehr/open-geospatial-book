@@ -1,0 +1,276 @@
+# GEOS User Guide: Spatial Operations, Predicates & Robustness {#sec-geos-user}
+
+::: {.chapter-meta}
+**Level:** Beginner to Intermediate | **Perspectives:** User | **Scope:** 2D planar Cartesian geometry, DE-9IM predicates, OverlayNG, constructive and coverage operations, `geosop` CLI, Shapely 2.1+, OGR/PostGIS mapping, and user pitfalls
+:::
+
+GEOS (*Geometry Engine, Open Source*) is the foundational C++ computational geometry engine behind PostGIS, GDAL/OGR's vector geometry engine, Python's Shapely, and R's `sf` [@geos_docs; @postgis_docs; @gdal_docs]. If PROJ (@sec-proj-user) answers *"Where on Earth is this coordinate, and how do I transform it between reference frames?"*, GEOS answers *"Do these two shapes touch, overlap, or contain one another -- and what new shape results from buffering, intersecting, triangulating, or simplifying them?"*
+
+Understanding what GEOS does -- and explicitly what it **does not** do -- prevents the most expensive geometry bugs in geospatial engineering.
+
+## What GEOS Does (and Does Not Do) [Beginner]
+
+GEOS implements the **2D planar Cartesian** geometry model defined by the OGC Simple Feature Access standard [@ogc_sfa] and pioneered in Java by the LocationTech JTS Topology Suite [@geos_docs]. Every coordinate $(x, y)$ lives on an infinite flat Euclidean plane:
+
+- **Distance** is Euclidean: $d(p, q) = \sqrt{(x_2 - x_1)^2 + (y_2 - y_1)^2}$.
+- **Lines** are straight line segments in $(x, y)$ space, not great circles or ellipsoidal geodesics.
+- **Angles and areas** are computed strictly in plane coordinates using planar determinants and the shoelace formula (@sec-foundations-compgeom-signal).
+
+::: {.callout-important}
+**GEOS Has No Geodesy or CRS Awareness:** GEOS stores an integer `SRID` tag on geometries as passive metadata, but **never reads or interprets it**. Passing unprojected longitude/latitude degrees (such as `EPSG:4326`) into `buffer(100)` buffers by $100^\circ$ -- wrapping past the poles -- rather than 100 meters! Always project coordinates with PROJ (@sec-proj-user) into an appropriate local or equal-area planar CRS before running metric GEOS operations, or use PostGIS `geography` / PROJ `geod` for ellipsoidal geodesics (@sec-foundations-geodesy).
+:::
+
+| Concern | Handled by GEOS? | Correct Tool in Stack |
+|---|---|---|
+| Planar intersection, union, buffer, Voronoi | **Yes** | GEOS (`OverlayNG`, `BufferOp`, `VoronoiDiagramBuilder`) |
+| DE-9IM topological predicates (`intersects`, `covers`) | **Yes** | GEOS (`RelateNG`) |
+| Geodesic distance / azimuth on an ellipsoid | **No** | PROJ `geod` (`src/geodesic.c`) or PostGIS `geography` |
+| CRS definitions, datum shifts, map projections | **No** | PROJ (`projinfo`, `cs2cs`, `OGRCoordinateTransformation`) |
+| Topology storage with shared edges/faces in DB | **No** (stateless) | PostGIS Topology (`topology` schema) |
+| 3D volumetric intersection / Z-aware topology | **No** (2D only) | GEOS predicates ignore $Z$ and $M$; specialized 3D engines needed |
+
+### Simple Features and Curved Geometries
+
+GEOS models the seven classic OGC Simple Features types: `Point`, `LineString`, `Polygon`, `MultiPoint`, `MultiLineString`, `MultiPolygon`, and heterogeneous `GeometryCollection` (plus internal `LinearRing` shells and holes). Each non-empty geometry has a topological dimension:
+
+- **Dimension 0 (`P`):** `Point`, `MultiPoint`
+- **Dimension 1 (`L`):** `LineString`, `MultiLineString` (and circular/compound curves)
+- **Dimension 2 (`A`):** `Polygon`, `MultiPolygon` (and curved polygons/surfaces)
+
+Beginning with GEOS 3.13 and expanding substantially in GEOS 3.15, GEOS also natively represents OGC SQL/MM **curved geometry types**: `CircularString`, `CompoundCurve`, `CurvePolygon`, `MultiCurve`, and `MultiSurface`. In GEOS 3.15, curved geometries work directly across `BoundaryOp`, `DistanceOp`, `GeometryNoder`, `LineMerger`, `Normalize`, `OverlayNG`, and `Polygonizer`, while `GEOSLineToCurve` and `GEOSCurveToLine` convert between stroked linestrings and circular arcs. Operations that do not yet natively evaluate curves automatically linearize (stroke) inputs when curve-to-line parameters are configured on the context, and predicates still operate strictly in 2D planar space.
+
+## DE-9IM Spatial Predicates [Beginner]
+
+To decide whether two geometries intersect, touch, cross, or contain one another without ad-hoc edge-case bugs, GEOS uses the **Dimensionally-Extended 9-Intersection Model (DE-9IM)** [@egenhofer1991; @clementini1993]. Every geometry $A$ is partitioned into three disjoint point sets:
+
+- **Interior $I(A)$:** The points strictly inside $A$ (for a `Polygon`, inside its rings; for a `LineString`, all points except endpoints; for a `Point`, the point itself).
+- **Boundary $\partial(A)$:** For a `Polygon`, its exterior and interior rings; for a non-closed `LineString`, its two endpoints (under the OGC Mod-2 boundary node rule, where endpoints appearing an even number of times cancel out); for a `Point`, the empty set $\emptyset$.
+- **Exterior $E(A)$:** All remaining points of $\mathbb{R}^2 \setminus (I(A) \cup \partial(A))$.
+
+The DE-9IM matrix records the maximum topological dimension $\dim(\cdot) \in \{0, 1, 2, \text{F}\}$ (where $\text{F}$ denotes $\emptyset$) of all nine pairwise intersections between $A$ and $B$:
+
+$$
+\text{DE-9IM}(A, B) =
+\begin{bmatrix}
+\dim(I(A) \cap I(B)) & \dim(I(A) \cap \partial(B)) & \dim(I(A) \cap E(B)) \\
+\dim(\partial(A) \cap I(B)) & \dim(\partial(A) \cap \partial(B)) & \dim(\partial(A) \cap E(B)) \\
+\dim(E(A) \cap I(B)) & \dim(E(A) \cap \partial(B)) & \dim(E(A) \cap E(B))
+\end{bmatrix}
+$$
+
+Serialized row-major as a 9-character string, a `Point` lying on the boundary edge of a `Polygon` yields `"FF20F1FF2"` -- meaning $I(A) \cap \partial(B)$ has dimension $2$? No: reading row-major for `Polygon` $A$ and `Point` $B$, $\partial(A) \cap I(B)$ is $0$-dimensional (`0`), while $I(A) \cap I(B)$ is empty (`F`). Because the `Point` is on $A$'s boundary and not its interior, **`contains(A, B)` is `False`, whereas `covers(A, B)` is `True`**.
+
+| Predicate | Informal Meaning | DE-9IM Pattern(s) | Key Boundary Trap |
+|---|---|---|---|
+| `intersects(A, B)` | $A$ and $B$ share at least one point | Negation of `FF*FF****` | `True` even for a single touching corner |
+| `disjoint(A, B)` | $A$ and $B$ share zero points | `FF*FF****` | Exact complement of `intersects` |
+| `touches(A, B)` | Boundaries/points meet; interiors do not | `FT*******`, `F**T*****`, `F***T****` | `False` for two points (`P`/`P` has no boundary) |
+| `crosses(A, B)` | Interiors intersect with dimension $< \max(\dim A, \dim B)$ | `T*T******` ($P/L, P/A, L/A$), `0********` ($L/L$) | `False` for two polygons (`A`/`A`) |
+| `within(A, B)` | $A$ lies inside $B$ with at least one interior point in $I(B)$ | `T*F**F***` | `False` if a line lies *entirely* on polygon's boundary |
+| `contains(A, B)` | Converse of `within(A, B)` | `T*****FF*` | Rejects geometries lying solely on $\partial(A)$ |
+| `covers(A, B)` | Every point of $B$ is in $I(A) \cup \partial(A)$ | `T*****FF*`, `*T****FF*`, `***T**FF*`, `****T*FF*` | Usually what users *actually* want instead of `contains` |
+| `overlaps(A, B)` | Same dimension; each has points inside and outside the other | `T*T***T**` ($P/P, A/A$), `1*T***T**` ($L/L$) | `False` if one geometry contains the other |
+| `equals(A, B)` | Topologically identical point sets | `T*F**FFF*` | Ignores vertex order and redundant collinear vertices |
+
+When none of the named predicates fits -- for example, testing whether two linestrings cross strictly at an endpoint or share a boundary segment without crossing -- use `relate(A, B)` or `relate_pattern(A, B, pattern)` with wildcards (`*` for any value, `T` for $\{0, 1, 2\}$, `F` for $\emptyset$, or exact dimensions `0`, `1`, `2`).
+
+## Set Operations and `OverlayNG` [Intermediate]
+
+Binary set operations (`intersection`, `union`, `difference`, `symmetric_difference`) and N-ary `unary_union` compute exact planar Boolean combinations of point sets. Historically, classic JTS/GEOS overlay engines struggled with nearly collinear edges in IEEE-754 `double` arithmetic, triggering `TopologyException` failures on real-world cadastral and hydrographic polygons.
+
+GEOS 3.9+ replaced the legacy engine with **`OverlayNG`** (`geos::operation::overlayng::OverlayNG` and `OverlayNGRobust`). `OverlayNG` cleanly separates **noding** (finding all edge intersections and splitting segments) from **overlay graph labeling and extraction**, and offers two precision modes:
+
+1. **Floating-precision (`OverlayNGRobust`):** Runs fast floating-point noding first; if robustness errors occur, automatically retries using `SnappingNoder` with adaptive tolerance, and finally falls back to iterative `SnapRoundingNoder` (`Hobby` snap rounding [@hobby1999]) at reduced scale.
+2. **Fixed-precision (`grid_size > 0`):** Snaps all coordinates onto a regular integer grid of spacing $g$ (scale factor $1/g$) using `SnapRoundingNoder` **before** building the overlay graph. Every intersection vertex is rounded to a grid point while preserving topological consistency (preventing segments from drifting across other vertices).
+
+```python
+import shapely
+from shapely import Polygon
+
+# Two nearly touching parcels with a 1 mm gap in meter coordinates
+a = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+b = Polygon([(10.001, 0), (20, 0), (20, 10), (10.001, 10)])
+
+# Floating union preserves the 1 mm gap (MultiPolygon);
+# Fixed-precision grid_size=0.01 snaps vertices to 1 cm grid and merges cleanly!
+merged = shapely.union(a, b, grid_size=0.01)
+print(merged.wkt)
+# POLYGON ((10 0, 0 0, 0 10, 10 10, 20 10, 20 0, 10 0))
+```
+
+Note also two important `OverlayNG` refinements verified in GEOS 3.15 (`NEWS.md`): overlay operations now coalesce contiguous linear segments into a single `LineString` rather than emitting fragmented `MultiLineString` pieces, and no longer rotate polygon rings by one vertex during extraction.
+
+## Constructive, Triangulation & Coverage Operations [Intermediate]
+
+Beyond binary Boolean overlays, GEOS provides a comprehensive toolbox of constructive geometric algorithms:
+
+- **Buffers (`buffer`, `buffer_with_style`) vs. `offset_curve`:** `buffer(geom, d)` constructs the Minkowski-sum polygonal region within planar distance $d$ (positive expands, negative erodes polygons, `single_sided=True` buffers one side of a line). Parameters control arc approximation (`quad_segs`, default 8 segments per $90^\circ$ quadrant), `end_cap_style` (`round`, `flat`, `square`), `join_style` (`round`, `mitre`, `bevel`), and `mitre_limit`. By contrast, `offset_curve(line, d)` returns a `LineString`/`MultiLineString` parallel to the input curve at signed offset $d$ (positive left, negative right) without closing ends into a polygon.
+- **Simplification (`simplify` vs. `topology_preserve`):**
+  - `simplify` (`DouglasPeuckerSimplifier`, `geosop simplifyDP`) applies the Ramer--Douglas--Peucker algorithm independently to each ring or line. It is fast, preserves $M$ values in GEOS 3.15+, and guarantees output within tolerance $\varepsilon$, **but can introduce self-intersections, collapsed polygons, or jumping holes**.
+  - `topology_preserve` (`TopologyPreservingSimplifier`, `geosop simplifyTP`) maintains spatial indexes over input and output segments plus a `ComponentJumpChecker` so rings never self-intersect, polygons never collapse below minimum size, and islands/holes never jump across simplified boundaries.
+- **Hulls (`convex_hull`, `concave_hull`, `concave_hull_of_polygons`):** `convex_hull` returns the minimal convex enclosure in $O(n \log n)$ time. `concave_hull` (`ratio` $\in [0, 1]$ or `max_length`) carves exterior triangles from a Delaunay triangulation of the point set to hug concave clusters; `concave_hull_of_polygons` constructs tight outer/inner-hole hulls around polygon collections without intersecting the input polygons.
+- **Triangulation and Voronoi (`delaunay_triangles`, `constrained_delaunay_triangles`, `voronoi_polygons`):** `delaunay_triangles` computes an unconstrained Delaunay triangulation of vertices (or edges as TIN polygons). `constrained_delaunay_triangles` triangulates a polygon's interior while strictly honoring all exterior and hole boundary edges as constrained segments (avoiding the sliver edge crossings of unconstrained Delaunay). `voronoi_polygons` computes the dual Voronoi tessellation clipped to an optional envelope.
+- **Polygonization (`polygonize`, `build_area`):** Given noded linework (such as road networks or parcel boundaries), `polygonize` constructs all minimal closed faces, plus optional dangling edges, cut edges, and invalid rings (`GEOSPolygonize_full_r`). `build_area` resolves nested shells and holes using even-odd parity.
+- **Polygonal Coverage Operations (`coverage_validate`, `coverage_union`, `coverage_simplify`, `coverage_clean`):** Added across GEOS 3.12--3.15, coverage algorithms operate on **sets of polygons sharing exact boundary vertices** (administrative boundaries, soil maps, watersheds).
+  - `coverage_validate` checks in near-linear time that no polygons overlap and reports gap/misalignment edges.
+  - `coverage_union` (`CoverageUnion`) merges valid adjacent coverage polygons by discarding shared interior edges in a single pass -- orders of magnitude faster than `unary_union`.
+  - `coverage_simplify` (`CoverageSimplifier`) applies topology-preserving Visvalingam--Whyatt simplification (`TPVWSimplifier`) to shared edges while keeping triple-junction nodes fixed, guaranteeing zero slivers or overlaps between neighboring simplified polygons.
+  - `coverage_clean` (`CoverageCleaner`, GEOS 3.14+) repairs near-coverage datasets by snapping small mismatches and merging gaps narrower than `gap_maximum_width`.
+
+## Linear Referencing [Beginner]
+
+For linear networks (rivers, highways, pipelines, rail corridors), linear referencing maps between 2D coordinates and 1D arc-length measures $s \in [0, L]$ along a `LineString`:
+
+- **`line_locate_point(line, pt)` (`GEOSProject_r` / `geosop project`):** Projects `pt` onto the nearest point on `line` and returns the cumulative planar distance $s$ from the start vertex (or normalized fraction $s / L \in [0, 1]$ with `normalized=True`).
+- **`line_interpolate_point(line, d)` (`GEOSInterpolate_r` / `geosop interpolate`):** Walks distance $d$ along `line` and returns the interpolated `Point` (preserving interpolated $Z$ and, as of GEOS 3.15, $M$ ordinates).
+- **`GEOSLineSubstring_r` / `geosop extractLine`:** Extracts the sub-`LineString` between normalized start and end fractions $[f_0, f_1]$.
+
+## Command-Line Geometry Inspection with `geosop` [Beginner]
+
+GEOS ships a standalone CLI tool, `geosop` (`util/geosop/`), designed for ad-hoc WKT/WKB/GeoJSON geometry inspection, timing benchmarks (`-t`), leak checks, and bug reproduction without writing C++ or Python:
+
+```bash
+# 1. Inspect available operations
+geosop --help
+
+# 2. Buffer a WKT linestring (note 'N' prefix for negative numbers in geosop)
+geosop -a "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0))" buffer N1.5
+
+# 3. Run OverlayNG fixed-precision union across a file of polygons and time it
+geosop -a parcels.wkt -t -f wkt unaryUnionSR 100.0
+
+# 4. Polygonize linework and explode the resulting collection into individual WKT rows
+geosop -a lines.wkt -v -e polygonize
+
+# 5. Validate a polygonal coverage and emit GeoJSON error locations
+geosop -a counties.wkt -f geojson coverageValidate
+
+# 6. Chain operations via stdin ('-' for WKT, 'stdin.wkb' for binary WKB)
+geosop -a "LINESTRING (0 0, 10 0, 10 10)" offsetCurve 2.0 | geosop -a - length
+```
+
+Notice the `geosop` command-line quirk documented in `util/geosop/README.md`: because the CLI flag parser treats leading `-` as an option flag, negative numeric arguments must use the `N` prefix (for example, `buffer N10` instead of `buffer -10`).
+
+## Python `shapely` 2.1+ Vectorized Workflows [Intermediate]
+
+Starting with Shapely 2.0 and refined in **Shapely 2.1+** (verified locally with `shapely 2.1.2` linked against GEOS `3.14.1-CAPI-1.20.5`), Python bindings expose GEOS geometries as immutable C-backed `Geometry` scalars and vectorized NumPy universal functions (`ufunc`s). Instead of writing slow Python `for` loops over GeoDataFrames, Shapely evaluates predicates and overlays inside C loops over contiguous object arrays:
+
+```python
+import numpy as np
+import shapely
+from shapely import Point, Polygon
+
+# Build a 10,000-point NumPy array and a complex polygon
+rng = np.random.default_rng(42)
+pts = shapely.points(rng.uniform(-10, 20, size=(10_000, 2)))
+zone = Polygon([(0, 0), (10, 0), (10, 10), (5, 6), (0, 10)])
+
+# Prepare the polygon once -> builds GEOSPreparedGeometry spatial index
+shapely.prepare(zone)
+
+# Vectorized predicate evaluation in C without Python object boxing
+inside_mask = shapely.covers(zone, pts)
+selected = pts[inside_mask]
+
+# Bulk spatial indexing via GEOS STRtree
+tree = shapely.STRtree(pts)
+hit_indices = tree.query(zone, predicate="intersects")
+```
+
+Calling `shapely.prepare(zone)` triggers `GEOSPrepare_r` under the hood, caching segment monotone-chain indexes (`RelateNG` prepared mode in GEOS 3.13+) directly on the geometry object so repeated queries against thousands of points run in $O(\log n)$ per point instead of scanning every ring edge every time.
+
+```{=latex}
+\begin{landscape}
+\scriptsize
+```
+
+## Cross-Stack Operation Mapping: GEOS, `geosop`, Shapely, GDAL/OGR & PostGIS [Intermediate]
+
+Because all four open-source geospatial layers call the same underlying GEOS C API, operations map nearly 1:1 across tools (with PostGIS also adding geodesic `geography` overloads):
+
+| Operation | GEOS C API (`geos_c.h`) | `geosop` CLI | Shapely 2.1+ (`Python`) | GDAL/OGR (`OGRGeometry`) | PostGIS SQL |
+|---|---|---|---|---|---|
+| Intersects | `GEOSIntersects_r` | `intersects` | `shapely.intersects` | `OGRGeometry::Intersects` | `ST_Intersects` |
+| Covers | `GEOSCovers_r` | `covers` | `shapely.covers` | `Relate` / SQL | `ST_Covers` |
+| DE-9IM pattern | `GEOSRelatePattern_r` | `relate` | `shapely.relate_pattern` | `OGRGeometry::Relate` | `ST_Relate` |
+| Fixed-prec. union | `GEOSUnionPrec_r` | `unionSR` | `shapely.union(..., grid_size=)` | `Union` (via precision) | `ST_Union(..., gridSize)` |
+| Buffer | `GEOSBufferWithParams_r` | `buffer` | `shapely.buffer` | `OGRGeometry::BufferEx` | `ST_Buffer` |
+| Offset curve | `GEOSOffsetCurve_r` | `offsetCurve` | `shapely.offset_curve` | `Value` / GEOS wrap | `ST_OffsetCurve` |
+| Topology simplify | `GEOSTopologyPreserveSimplify_r` | `simplifyTP` | `shapely.simplify(..., preserve_topology=True)` | `SimplifyPreserveTopology` | `ST_SimplifyPreserveTopology` |
+| Repair invalid | `GEOSMakeValidWithParams_r` | `makeValid` | `shapely.make_valid(..., method=)` | `OGRGeometry::MakeValid` | `ST_MakeValid` |
+| Concave hull | `GEOSConcaveHull_r` | `concaveHull` | `shapely.concave_hull` | `ConcaveHull` (3.6+) | `ST_ConcaveHull` |
+| Coverage union | `GEOSCoverageUnion_r` | `coverageUnion` | `shapely.coverage_union` | `CoverageUnion` | `ST_CoverageUnion` |
+| Coverage simplify | `GEOSCoverageSimplifyVW_r` | `coverageSimplify` | `shapely.coverage_simplify` | `CoverageSimplify` | `ST_CoverageSimplify` |
+| Linear locate | `GEOSProject_r` | `project` | `shapely.line_locate_point` | `OGRLineString::Project` | `ST_LineLocatePoint` |
+
+```{=latex}
+\end{landscape}
+```
+
+## Top 10 GEOS User Pitfalls [Intermediate]
+
+1. **Running planar operations on longitude/latitude degrees (`EPSG:4326`):** `buffer`, `area`, `length`, `simplify`, and `distance` treat degrees as flat Cartesian units. A $0.01^\circ$ buffer is $\approx 1.11\text{ km}$ north--south, $\approx 0.78\text{ km}$ east--west at $45^\circ\text{ N}$, and wildly distorted near the poles. Always reproject with PROJ first.
+2. **Passing invalid self-intersecting rings into overlays:** A bowtie polygon (`POLYGON ((0 0, 10 10, 10 0, 0 10, 0 0))`), duplicate consecutive vertices causing zero-length collapse, or nested touching holes violates OGC validity (`is_valid == False`). Validate with `explain_validity()` / `GEOSisValidReason_r` before bulk overlays.
+3. **Confusing `make_valid` `linework` vs. `structure` semantics:** GEOS offers two distinct repair algorithms (`GEOSMakeValidMethods`):
+   - `linework` (default, ported from `librttopo`) nodes all ring linework together and builds valid polygons using even-odd parity. If an interior hole extends outside its exterior shell, `linework` **turns the protruding hole piece into a new positive polygon**:
+
+     ```python
+     import shapely
+     from shapely import Polygon
+
+     # Shell (0..10) with an overlapping hole ring extending to x=12
+     p = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)],
+                 [[(5, 2), (12, 2), (12, 8), (5, 8)]])
+     print(shapely.make_valid(p, method="linework"))
+     # MULTIPOLYGON (((10 2, 10 0, 0 0, 0 10, 10 10, 10 8, 5 8, 5 2, 10 2)),
+     #               ((10 8, 12 8, 12 2, 10 2, 10 8)))
+     print(shapely.make_valid(p, method="structure"))
+     # POLYGON ((0 0, 0 10, 10 10, 10 8, 5 8, 5 2, 10 2, 10 0, 0 0))
+     ```
+
+   - `structure` (`GeometryFixer`) respects the declared shell/hole hierarchy: it repairs shells, subtracts holes, and drops `keep_collapsed=False` lower-dimensional artifacts unless requested. Choose `structure` for corrupted GIS polygons where holes were digitized sloppily; choose `linework` only when rings represent untyped planar boundaries.
+4. **Forgetting `PreparedGeometry` / `shapely.prepare()` in spatial joins:** Testing 50,000 points against a 5,000-vertex coastline without preparation rebuilds segment scans 50,000 times. Preparing the polygon (or building an `STRtree`) routinely yields $10\times$--$100\times$ speedups.
+5. **Using `contains` instead of `covers` on shared boundaries:** Points or lines sitting directly on a polygon's ring return `contains == False` because they intersect $\partial(A)$ rather than $I(A)$. Use `covers` (or `covered_by`) whenever boundary points count as inside.
+6. **Misinterpreting `equals` vs. coordinate equality:** `equals` (`equalsTopo`) tests topological set equality: two polygons with reversed ring orientation, rotated start vertices, or extra collinear midpoints are `equals == True`, even though their WKB bytes and `equals_exact` differ.
+7. **Floating-point slivers in sequential overlays:** Chaining `union` or `difference` across dozens of polygons without `grid_size` accumulates $10^{-15}$-scale rounding slivers along shared edges. Use `OverlayNG` fixed-precision `grid_size` (or `coverage_union` for clean coverages).
+8. **Assuming `Z` and `M` ordinates survive all operations:** While GEOS 3.15 expanded $M$ preservation to `GEOSInterpolate`, `GEOSLineMerge`, `GEOSCoverageSimplify`, `GEOSDensify`, `GEOSSimplify`, and `GEOSPolygonize`, predicates ignore $Z/M$, `OverlayNG` interpolates $Z$ heuristically, and several operations still drop or zero-fill $M$ (`BUG-014`). Never rely on GEOS as a 3D or $M$-measure authority without checking the exact version's `NEWS.md`.
+9. **Antimeridian ($\pm 180^\circ$) wraparound polygons:** Because GEOS is purely planar, a polygon with vertices crossing from $+179^\circ$ to $-179^\circ$ stretches $358^\circ$ across the entire map instead of $2^\circ$ across the Pacific. Split geometries at $\pm 180^\circ$ (for example, via `ogr2ogr -wrapdateline`) or project to a Pacific-centered CRS first.
+10. **Calling `coverage_union` on unvalidated overlapping polygons:** `CoverageUnion` assumes inputs form a valid non-overlapping polygonal coverage; feeding overlapping polygons yields corrupted geometry instead of a proper union. Always run `coverage_validate` (or `coverage_clean`) first, or fall back to `unary_union`.
+
+## Open-Source Contribution Opportunities
+
+### Contribution Topics for Users
+
+- Report real-world invalid geometries where `make_valid(method='structure')` vs `method='linework'` produces unexpected collapses by exporting minimal WKT test cases with `geosop`.
+- Benchmark `OverlayNG` `grid_size` snap-rounding tolerances and `CoverageUnion` / `CoverageSimplifier` on open national cadastral or watershed datasets and share reproducible findings.
+- Contribute clear before/after WKT examples and DE-9IM boundary edge cases to the GEOS website (`web/content/usage/`) and Shapely user guides.
+- Audit documentation gaps around $Z$ and $M$ ordinate propagation across C API and Python bindings (`BUG-014`).
+
+### Contribution Topics for Developers
+
+- Extend `util/geosop/` (`GeometryOp.cpp`) to expose newly added C API operations and JSON/WKT diagnostic outputs for interactive debugging.
+- Improve curved geometry (`CircularString`, `CompoundCurve`, `CurvePolygon`) support across remaining GEOS algorithms that currently fall back to linearization.
+- Add Python/C++ regression tests verifying `OverlayNG` precision reduction and `CoverageCleaner` gap-merging behavior on degenerate sliver geometries.
+- Profile and optimize `RelateNG` and `STRtree` memory layouts for large GeoParquet/Arrow batch ingestion pipelines.
+
+## References and Learning Resources
+
+### Primary Sources
+- [GEOS Official Documentation (`libgeos.org`)](https://libgeos.org/)
+- [OGC Simple Feature Access -- Part 1: Common Architecture (`ISO 19125-1`)](https://www.ogc.org/standard/sfa/) [@ogc_sfa]
+- [GEOS `geosop` CLI User Guide (`util/geosop/README.md`)](https://github.com/libgeos/geos/blob/main/util/geosop/README.md)
+- [PostGIS Spatial Relationships & Overlay Documentation](https://postgis.net/documentation/) [@postgis_docs]
+
+### Wikipedia
+- [JTS Topology Suite](https://en.wikipedia.org/wiki/JTS_Topology_Suite)
+- [Simple Features](https://en.wikipedia.org/wiki/Simple_Features)
+- [DE-9IM](https://en.wikipedia.org/wiki/DE-9IM)
+- [Ramer--Douglas--Peucker algorithm](https://en.wikipedia.org/wiki/Ramer%E2%80%93Douglas%E2%80%93Peucker_algorithm)
+- [Visvalingam--Whyatt algorithm](https://en.wikipedia.org/wiki/Visvalingam%E2%80%93Whyatt_algorithm)
+
+### YouTube Videos
+- [Top 10 Shapely Operations in Python (with Real OpenStreetMap Data)](https://www.youtube.com/watch?v=OutYkbfLQ38)
+- [FOSS4G - Solving Spatial Problems with PostGIS](https://www.youtube.com/watch?v=MALBdg_BwOA)
+- [FOSS4GE 2024 | Maintaining topological consistency of simple features with QGIS tools & PostGIS](https://www.youtube.com/watch?v=RwIBEi68sd0)
+- [Voronoi diagrams (Delaunay triangulations and Voronoi diagrams, part 1)](https://www.youtube.com/watch?v=g66IWBuRpdM)
+- [Delaunay triangulations (Delaunay triangulations and Voronoi diagrams, part 2)](https://www.youtube.com/watch?v=1TUUevxkvp4)
